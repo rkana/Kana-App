@@ -699,7 +699,7 @@
     body.nosave, body.nosave * { -webkit-touch-callout: none; }
     body.nosave main, body.nosave .sheet { user-select: none; -webkit-user-select: none; }
     body.nosave .pay bdi, body.nosave input, body.nosave textarea { user-select: text; -webkit-user-select: text; }
-    @media print { body.nosave > * { display: none !important; } body.nosave::before { content: "الطباعة متاحة للمشترك الشهري والداعم الأكبر"; display: block; text-align: center; padding: 60px 20px; font-size: 20px; } }
+    @media print { body.nosave > * { display: none !important; } body.nosave::before { content: "الطباعة متاحة للعضو الذهبي"; display: block; text-align: center; padding: 60px 20px; font-size: 20px; } }
     body.member:not(.editor) nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
     .sync-bad { color: #fde68a; }
   </style>
@@ -866,7 +866,7 @@
             <button type="button" class="btn btn-soft" onclick="document.getElementById('fPhotoFile').click()">اختيار صورة</button>
             <button type="button" class="btn btn-danger" id="fPhotoDel" onclick="clearFormPhoto()">إزالة</button>
             <input type="file" id="fPhotoFile" accept="image/*" hidden onchange="pickFormPhoto(this)" />
-          </div>
+          <p class="hint" style="margin-top:6px;">أضف الصورة برضا صاحبها، وصور الصغار برضا أحد الوالدين.</p></div>
         </div>
         <div class="field"><label>الاسم الكامل *</label><input id="fName" required placeholder="مثال: محمد سالم" /></div>
         <div class="field"><label for="fNick">الكنية أو اللقب</label><input id="fNick" placeholder="مثال: أبو محمد" /></div>
@@ -884,7 +884,7 @@
         </div>
         <div class="row2">
           <div class="field"><label>سنة الوفاة (إن وجد)</label><input id="fDeath" placeholder="اتركه فارغاً" /></div>
-          <div class="field"><label>رقم الهاتف (خاص للأدمن)</label><input id="fPhone" placeholder="مخفي عن الأعضاء" /></div>
+          <div class="field"><label>رقم الهاتف (خاص للأدمن)</label><div id="fPhoneBox"><input id="fPhone" /></div></div>
         </div>
         <div class="row2">
           <div class="field"><label>المقبرة (إن وجد)</label><input id="fCemetery" placeholder="مثال: مقبرة الدحداح" /></div>
@@ -1480,14 +1480,14 @@
       setRole(session.role); switchTab("main");
       if (fresh) toast(cloudMember ? `أهلاً ${cs.name}` : "أهلاً بك");
       if (wantInstall) { wantInstall = false; lockSheet("تثبيت التطبيق", `<div class="install-box">${installHtml()}</div>`); }
-      applyGuard(); setTimeout(guardNotice, 500); setTimeout(maybeToday, 900);
+      applyGuard(); vaultLoad(); setTimeout(() => termsOk() || !fund.view ? guardNotice() : termsNotice(), 500); setTimeout(maybeToday, 900);
     }
     async function cloudRecheck() { try { const m = await rpc("my_status"); if (m.status !== "active") cloudKick(m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "انتهت الجلسة. ادخل من جديد."); } catch {} }
     function cloudKick(msg) {
       const was = cloudMember; clearTimeout(cloudTimer); ck = null; keyStore("del"); cloudAdmin = { members: [], invites: [], resets: [], inbox: [] };
       cs = null; saveCs(); cloudReady = false; session = null; currentRole = "viewer";
       setEditor(null); if (was) { fund = cleanFund(loadJson(FUND_KEY)); fundBase = null; suggestionsList = loadJson(SUG_KEY) || []; people = {}; newsList = []; Object.keys(photoCache).forEach(k => delete photoCache[k]); }
-      cloudMember = false; document.body.classList.remove("member"); applyGuard();
+      cloudMember = false; document.body.classList.remove("member"); applyGuard(); vaultLock(); vault = vaultDev = null;
       wipeScreens(); showGate("login");
       const e = document.getElementById("gErr"); if (e && msg) e.textContent = msg;
     }
@@ -1510,7 +1510,7 @@
         }
         if (gateMode === "support") {
           const c = latinDigits(v("spContact")).trim(), text = v("spText").trim(); if (!v("spName").trim() || !text) return err("اكتب اسمك والمشكلة.");
-          if (!okMail(c) && c.replace(/\D/g, "").length < 8) return err("اكتب رقم هاتف كاملاً أو إيميلاً صحيحاً.");
+          if (!okMail(c) && !/^\+[1-9]\d{7,14}$/.test(normPhone(c))) return err("اكتب رقم الهاتف كاملاً مع رمز الدولة، مثل \u200E+973، أو إيميلاً صحيحاً.");
           const { pub_key } = await account({ action: "reset_start" });
           await cloudFetch("/rest/v1/rpc/send_support", { token: false, body: { body: await seal(pub_key, { name: v("spName").trim().slice(0, 80), contact: c.slice(0, 120), kind: v("spKind"), text: text.slice(0, 800) }, "support") } }).catch(x => { throw x.status >= 400 && x.status < 500 ? new CloudError(429, "وصلنا عدد كبير من الرسائل. حاول بعد ساعة.") : x; });
           renderGate("support"); return;
@@ -1539,16 +1539,18 @@
           renderGate("reset"); return;
         }
         if (!okMail(v("gMail").trim())) return err("الإيميل غير صحيح.");
+        if (!document.getElementById("gTerms").checked) return err("اقرأ شروط الاستخدام ووافق عليها أولاً.");
         const way = v("gIn"), name1 = v("gName").trim().slice(0, 60); if (!WAYS[way] || !v("gSex")) return err("اختر النوع وصلتك بالعائلة.");
         const chain = WAYS[way].q.map((t, i) => t ? v("gQ" + i).trim().slice(0, 60) : name1); if (chain.some(x => normalizeName(x).length < 2)) return err("أكمل أسئلة العائلة.");
         const full = v("gCode").toUpperCase().replace(/[^A-Z0-9]/g, ""), code = full.slice(0, 10);
         if (full.length !== 16) return err("رمز الدعوة 16 حرفاً ورقماً. انسخه كاملاً.");
-        const aliases = [(await loginOf(v("gPhone").replace(/@/g, ""))).id, await mailAlias(v("gMail"))], l = acctOf(hex(rnd(32))), { pub_key } = await account({ action: "start", code });
+        const phone = readPhone("gPhone", err); if (!phone) return;
+        const aliases = [(await loginOf(phone)).id, await mailAlias(v("gMail"))], l = acctOf(hex(rnd(32))), { pub_key } = await account({ action: "start", code });
         if (await pubTag(pub_key) !== full.slice(10)) return err("رمز الدعوة لا يطابق مفتاح الأدمن. اطلب رمزاً جديداً.");
         const k = await kdf(v("gPass"), l.id), pair = await newPair();
         await account({ action: "register", code, login: l.id, aliases, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
-          sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), way, chain, sex: v("gSex") === "F" ? "F" : "M", inv: await shaHex(code), rel: wayText(way, chain, v("gSex")), name: name1, phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
-        try { localStorage.removeItem(INV_KEY); inviteCode = ""; localStorage.setItem("juzoor_join_v52", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch {}
+          sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), way, chain, sex: v("gSex") === "F" ? "F" : "M", inv: await shaHex(code), rel: wayText(way, chain, v("gSex")), name: name1, phone, agree: { v: TERMS_V, at: Date.now() }, pub: pair.pub }, "apply") });
+        try { localStorage.setItem(TERMS_KEY, TERMS_V); localStorage.removeItem(INV_KEY); inviteCode = ""; localStorage.setItem("juzoor_join_v52", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch {}
         joinCode = await resetTag(pair.pub); renderGate("sent");
       } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
       finally { btn.disabled = false; btn.textContent = label; }
@@ -1577,19 +1579,19 @@
     function fundFull() { return JSON.stringify({ fund, sug: suggestionsList }); }
     function fundPublic() {
       const open = fund.aids.filter(a => a.status === "open" && !aidExpired(a)), pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
-      return { apub: ck.pub, note: fund.note, currency: fund.currency, cost: fund.cost, perksOff: fund.perksOff, methods: fund.methods, care: fund.care,
+      return { apub: ck.pub, note: fund.note, currency: fund.currency, cost: fund.cost, perksOff: fund.perksOff, openAll: fund.openAll, moneyOn: fund.moneyOn ? 1 : 0, methods: fund.methods, care: fund.care,
         aids: open.map(a => pick(a, ["id", "kind", "cat", "sub", "city", "drug", "expiry", "urgent", "pub", "goal", "status", "date"])),
         outs: fund.tx.filter(t => t.type === "out").slice(0, 20).map(t => pick(t, ["id", "type", "purpose", "amount", "note", "status", "date"])),
         view: { bal: { app: balance("app"), family: balance("family") }, got: Object.fromEntries(open.map(a => [a.id, aidCollected(a.id)])), rep: { m: monthKey(), ...monthReport() }, vols: fund.volunteers.length, done: fund.aids.filter(a => a.status === "done" && a.kind === "need").length, gold: accs().map(a => a.personId).filter(p => p && hasGold(p)) } };
     }
     function fundMine(id) {
       return { tx: fund.tx.filter(t => t.by === id).slice(0, 30), pledges: fund.pledges.filter(x => x.by === id), volunteers: fund.volunteers.filter(x => x.by === id),
-        aids: fund.aids.filter(a => a.by === id && ["pending", "private"].includes(a.status)).map(a => ({ ...a, resp: [] })), resp: fund.aids.filter(a => a.resp.some(r => r.by === id)).map(a => a.id), frame: fund.frames.includes(id), level: levelOf(id), save: canSaveId(id), reqs: requests.filter(r => r.by === id).map(r => r.data.name || (people[r.editId] || {}).name || "") };
+        aids: fund.aids.filter(a => a.by === id && ["pending", "private"].includes(a.status)).map(a => ({ ...a, resp: [] })), resp: fund.aids.filter(a => a.resp.some(r => r.by === id)).map(a => a.id), frame: fund.frames.includes(id), level: levelOf(id), own: ownLevel(id), pts: ptsOf(id), goldUntil: fund.goldUntil[id] || 0, terms: (memberTerms(id) || {}).v || 0, save: canSaveId(id), reqs: requests.filter(r => r.by === id).map(r => r.data.name || (people[r.editId] || {}).name || "") };
     }
     // حفظ الشجرة: للداعم الأكبر، ولمن أكد الأدمن وصول مساهمته الشهرية خلال آخر 35 يوماً
     function canSaveId(id) { return levelOf(id) === 2 || fund.pledges.some(p => p.by === id) && fund.tx.some(t => t.by === id && t.pledge && t.status === "ok" && t.date > Date.now() - 35 * DAY); }
     function canSave() { return !cloudMember || Boolean(fund.view && fund.view.save); }
-    const SAVE_MSG = "حفظ الشجرة وطباعتها متاحان للمشترك الشهري والداعم الأكبر.";
+    const SAVE_MSG = "حفظ الشجرة وطباعتها متاحان للعضو الذهبي. تصبح ذهبياً بمشاركتك في بناء الشجرة ومساعدة العائلة.";
     function applyGuard() {
       const on = cloudMember && !canSave(), el = document.getElementById("wm"); document.body.classList.toggle("nosave", on);
       if (!on) { el.style.backgroundImage = ""; return; }
@@ -1598,7 +1600,7 @@
       x.fillText(cs.name || "عضو", 0, 0, 170); x.font = "600 11px Cairo, sans-serif"; x.fillText(new Date().toLocaleDateString("en-GB"), 0, 17);
       el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.backgroundSize = "210px 150px";
     }
-    function saveDenied() { lockSheet("ميزة للمشتركين", `<p style="line-height:1.9;margin:0 0 12px;">${SAVE_MSG}</p><button class="btn btn-block" onclick="closeModal('lockModal');openFund()">كيف أشترك؟</button>`); }
+    function saveDenied() { lockSheet("ميزة ذهبية", `<p style="line-height:1.9;margin:0 0 12px;">${SAVE_MSG}</p><button class="btn btn-block" onclick="closeModal('lockModal');openFund('perks')">كيف أصبح ذهبياً؟</button>`); }
     function guardNotice() {
       const k = "juzoor_guard_v48"; if (!cloudMember || canSave()) return; try { if (localStorage.getItem(k) === session.id) return; localStorage.setItem(k, session.id); } catch { return; }
       lockSheet("خصوصية العائلة", `<p style="line-height:1.9;margin:0 0 12px;">أهلاً بك بين أهلك. حفاظاً على خصوصية العائلة، نرجو ألا تصوّر الشاشة. اسمك مكتوب فوقها، ويظهر في أي صورة تُلتقط لها.</p><button class="btn btn-block" onclick="closeModal('lockModal')">فهمت</button>`);
@@ -1613,10 +1615,10 @@
       let key = null; try { key = await pairKey(ck.priv, p.apub); if (t.mine) my = await unbox(key, t.mine, "mine|" + id); } catch {}
       const arr = v => Array.isArray(v) ? v : [], f = cleanFund({ ...p, tx: [...arr(my.tx), ...arr(p.outs)], pledges: my.pledges, volunteers: my.volunteers, frames: my.frame ? [id] : [],
         aids: [...arr(p.aids).map(a => ({ ...a, resp: arr(my.resp).includes(a.id) ? [{ id: "me", by: id }] : [] })), ...arr(my.aids)] });
-      f.view = { ...p.view, apub: p.apub, level: Number(my.level) || 0, save: Boolean(my.save), reqs: arr(my.reqs).map(String) };
+      f.view = { ...p.view, apub: p.apub, level: Number(my.level) || 0, own: Number(my.own) || 0, pts: Number(my.pts) || 0, goldUntil: Number(my.goldUntil) || 0, terms: Number(my.terms) || 0, save: Boolean(my.save), reqs: arr(my.reqs).map(String) };
       // ما أرسلته ولم يفتحه هاتف الأدمن بعد يبقى ظاهراً لي
       for (const b of arr(t.outbox)) try { applyEvents(f, (await unbox(key, b, "in|" + id)).ev, id, cs.name); } catch {}
-      setFund(f); applyLook(); applyGuard();
+      setFund(f); applyLook(); applyGuard(); levelCheer();
     }
     function refreshFundSheet() { if (fundMode === "view" && document.getElementById("fundModal").classList.contains("open")) { const x = document.querySelector("#fundModal .sheet"), t = x.scrollTop; renderFund(); x.scrollTop = t; } }
     // الأحداث نفسها تُطبق في هاتف العضو وفي هاتف الأدمن. صاحبها هو الحساب المرسل دائماً، لا ما يُكتب داخلها
@@ -1628,13 +1630,14 @@
         else if (e.t === "pledge" || e.t === "vol") {
           const k = e.t === "vol" ? "volunteers" : "pledges", x = e.x ? one(k, e.x) : null; if (e.x && !x) continue;
           const rest = f[k].filter(y => y.by !== id); if (x && rest.some(y => y.id === x.id)) continue;
-          f[k] = x ? [...rest, x] : rest;
+          f[k] = x ? [...rest, x] : rest; if (!cloudMember && k === "volunteers") checkGold(id);
         }
         else if (e.t === "aid") { const x = one("aids", { ...e.x, status: "pending", pub: "", goal: 0, resp: [], closed: 0 }); if (x && !f.aids.some(a => a.id === x.id)) f.aids.unshift(x); }
         else if (e.t === "resp") { const a = f.aids.find(y => y.id === e.aid && y.status === "open"), r = a && cleanFund({ aids: [{ id: "x", cat: "money", resp: [{ ...e.x, by: id, seen: false, date: when(e.x && e.x.date) }] }] }).aids[0].resp[0]; if (r && !a.resp.some(y => y.by === id)) a.resp.push(r); }
-        else if (e.t === "care" && people[e.id]) { const c = f.care[e.id] || {}, last = when(e.at); if (last > (c.last || 0)) f.care[e.id] = { add: false, off: false, ...c, last, who: name }; }
+        else if (e.t === "care" && people[e.id]) { const c = f.care[e.id] || {}, last = when(e.at); if (last > (c.last || 0)) f.care[e.id] = { add: false, off: false, ...c, last, who: name }; if (!cloudMember && careList().some(x => x.p.id === e.id)) { const w = Math.floor(last / (7 * DAY)); if (f.pts.filter(x => x.by === id && x.k === "care" && x.id.startsWith(`care_${w}-`)).length < CARE_CAP) givePts(id, "care", w + "-" + e.id); } }
         else if (e.t === "frame") { const on = Boolean(e.on), rest = f.frames.filter(x => x !== id); f.frames = on ? [...rest, id] : rest; }
         else if (e.t === "priv" && !cloudMember) { const m = cloudAdmin.members.find(x => x.user_id === id), p = people[e.id]; if (!p || !m || !m.editor || !m.info.branch || !branchIds(m.info.branch).includes(e.id)) continue; ["phone", "source", "sure", "birth"].forEach(k => { const v = e.d && e.d[k]; if (typeof v === "string" && v.trim()) p[k] = v.trim().slice(0, 120); }); }
+        else if (e.t === "terms") { if (!cloudMember && Number(e.v) >= 1 && Number(e.v) <= TERMS_V) f.terms[id] = { v: Number(e.v), at: Date.now() }; else if (cloudMember && f.view) f.view.terms = Number(e.v) || 0; }
         else if (e.t === "req") { if (!cloudMember) readRequest(e.x, id, name); else if (f.view && e.x) f.view.reqs = [...(f.view.reqs || []), String(e.x.name || "").slice(0, 120)]; }
         else if (e.t === "sug" && !cloudMember) {
           const x = e.x || {}, sid = String(x.id || ""), str = (v, n) => String(v || "").slice(0, n); if (!/^[\w-]{1,60}$/.test(sid) || suggestionsList.some(y => y.id === sid)) continue;
@@ -1763,7 +1766,7 @@
       for (const d of r.decided || []) {
         const i = requests.findIndex(x => x.id === d.id); if (i < 0) { done.push(d.id); continue; }
         const q = requests[i];
-        if (d.decision === "yes") { const p = people[d.person || q.editId]; if (!p) continue; ["phone", "source", "sure"].forEach(k => { if (q.data[k]) p[k] = q.data[k]; }); if (q.data.birth && !p.birth) p.birth = q.data.birth; }
+        if (d.decision === "yes") { const p = people[d.person || q.editId]; if (!p) continue; ["phone", "source", "sure"].forEach(k => { if (q.data[k]) p[k] = q.data[k]; }); if (q.data.birth && !p.birth) p.birth = q.data.birth; ptsForRequest(q); }
         requests.splice(i, 1); done.push(d.id);
       }
       if (done.length) { saveAll(); rpc("delete_asks", { ids: done }).catch(() => {}); }
@@ -1772,7 +1775,7 @@
     function editsHtml(b) {
       const L = cloudAdmin.edits || []; if (!L.length) return "";
       return `<div class="card"><h2>🌿 تعديلات المشرفين (${L.length})</h2>${L.map(e => { const p = people[e.person], r = e.old ? { by: 1, patch: true, editId: "_", data: Object.fromEntries(e.keys.map(k => [k, p[k]])) } : null; return `<div class="req-card"><h3>${e.old ? "عدّل بيانات" : "أضاف"} ${esc(p.name)}</h3><p style="margin-bottom:4px;">المشرف: <b>${esc(e.by)}</b> • ${new Date(e.at).toLocaleDateString("ar-EG", { day: "numeric", month: "long" })}</p>${r ? reqDiffHtml(r, e.old) : p.father || p.mother ? `<p>${p.gender === "F" ? "ابنة" : "ابن"} ${esc([p.father, p.mother].map(x => people[x] && people[x].name).filter(Boolean).join(" و"))}</p>` : ""}
-        <div class="row2">${b("✓ اطلعت", `cloudDo(()=>rpc('ack_edits',{ids:['${e.person}']}),'تم')`, "btn-success")}${b("↩️ تراجع", `undoEdit('${e.person}')`, "btn-danger")}</div></div>`; }).join("")}</div>`;
+        <div class="row2">${b("✓ اطلعت", `ackEdit('${e.person}')`, "btn-success")}${b("↩️ تراجع", `undoEdit('${e.person}')`, "btn-danger")}</div></div>`; }).join("")}</div>`;
     }
     function undoEdit(id) {
       const e = (cloudAdmin.edits || []).find(x => x.person === id), p = people[id]; if (!e || !p) return;
@@ -1784,16 +1787,150 @@
       applyPerson(id, d); recordAudit("تراجع عن تعديل مشرف", people[id].name, before); saveAll(); renderAll(); cloudDo(() => rpc("ack_edits", { ids: [id] }), "تم التراجع");
     }
 
+    /* ===== شروط الاستخدام والخصوصية =====
+       عند تغيير معنى أي بند نرفع الرقم، فتُطلب الموافقة من جديد */
+    const TERMS_V = 1, TERMS_KEY = "juzoor_terms_v59";
+    const TERMS = [
+      ["ما هو هذا التطبيق؟", "تطبيق عائلي خاص وغير تجاري، يُقدَّم كما هو. قد يتوقف، أو يقع فيه خطأ، أو تضيع منه بيانات."],
+      ["المعلومات", "يضيفها أفراد العائلة وقد يكون فيها خطأ. ليست وثيقة رسمية، ولا تُستعمل لإثبات نسب أو إرث أو هوية."],
+      ["بياناتك", "نحفظ اسمك وصلتك بالعائلة ورقم هاتفك وإيميلك. اسمك وصورتك يراهما الأعضاء، وهاتفك وإيميلك يراهما الأدمن وحده. البيانات مشفّرة على خدمة Supabase، ونبذل جهدنا لحمايتها، لكن لا توجد حماية كاملة لأي نظام."],
+      ["واجبك", "لا تنشر معلومات العائلة أو صورها خارج التطبيق. أضف صور الآخرين برضاهم، وصور الصغار برضا أحد الوالدين. احفظ كلمة مرورك ولا تعطها لأحد. من هو دون 18 عاماً يسجّل بموافقة ولي أمره."],
+      ["المساهمات المالية", "اختيارية تماماً، وتتم مباشرة بينك وبين المستلم. التطبيق لا يستلم مالاً ولا يحوّله، بل يسجّل ما يُكتب فيه. ليست استثماراً، واسترجاعها يكون بالاتفاق مع المستلم."],
+      ["المساعدة والدواء", "التطبيق وسيلة تواصل فقط، ولا يضمن وصول المساعدة ولا جودة ما يُقدَّم. لا يقدّم نصيحة طبية: لا تستعمل دواء إلا بوصفة أو بعد سؤال طبيب أو صيدلي، وفي الطوارئ اتصل بالإسعاف."],
+      ["حقك", "تستطيع أن تطلب تصحيح بياناتك أو حذف حسابك في أي وقت من صفحة حسابك."],
+      ["إيقاف الحساب", "يستطيع الأدمن إيقاف حساب من يسيء إلى أحد أو ينشر معلومات العائلة."],
+      ["حدود المسؤولية", "لا يتحمل الأدمن ولا من ساهم في التطبيق مسؤولية خطأ في المعلومات، أو ضياع بيانات أو اطلاع غير مأذون عليها، أو تعاملات مالية أو مساعدات بين الأعضاء، أو توقف الخدمة، وذلك في حدود ما يسمح به القانون."]
+    ];
+    function termsHtml() { return `<div style="line-height:1.9;font-size:14px;">${TERMS.map(([t, x], i) => `<p style="margin:0 0 9px;"><b>${i + 1}. ${t}:</b> ${x}</p>`).join("")}</div>`; }
+    function termsBox() { return `<details id="gTermsBox" style="margin:0 0 10px;"><summary style="cursor:pointer;font-weight:700;font-size:13.5px;min-height:42px;display:flex;align-items:center;color:var(--primary);">📄 شروط الاستخدام والخصوصية</summary>${termsHtml()}</details>`; }
+    function openTerms() { lockSheet("📄 شروط الاستخدام والخصوصية", `${termsHtml()}<button class="btn btn-block" onclick="closeModal('lockModal')">إغلاق</button>`); }
+    function termsOk() { if (!cloudMember || (fund.view && fund.view.terms >= TERMS_V)) return true; try { return Number(localStorage.getItem(TERMS_KEY)) >= TERMS_V; } catch { return false; } }
+    function termsNotice() {
+      if (!cloudMember || !fund.view || termsOk() || document.getElementById("lockModal").classList.contains("open")) return;
+      closeModal("todayModal");
+      lockSheet("📄 قبل أن تتابع", `<p class="hint" style="margin-bottom:10px;">أضفنا شروطاً بسيطة تحفظ حق الجميع. نرجو قراءتها.</p>${termsHtml()}<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px;"><input type="checkbox" id="tmOk" onchange="tmGo.disabled=!this.checked" style="width:22px;height:22px;flex-shrink:0;" /> قرأت الشروط وأوافق عليها</label><button class="btn btn-block" id="tmGo" disabled onclick="termsAgree()">متابعة</button><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="cloudLogout()">لا أوافق، تسجيل الخروج</button>`);
+    }
+    function termsAgree() { if (!document.getElementById("tmOk").checked || !memberSend([{ t: "terms", v: TERMS_V }])) return; try { localStorage.setItem(TERMS_KEY, TERMS_V); } catch {} if (fund.view) fund.view.terms = TERMS_V; closeModal("lockModal"); toast("شكراً لك"); }
+    function memberTerms(id) { const m = cloudAdmin.members.find(x => x.user_id === id), a = fund.terms[id] || (m && m.info && m.info.agree); return a && a.v ? a : null; }
+    function askDelete() {
+      if (!confirm("إرسال طلب إلى الأدمن لحذف حسابك وبياناتك؟\n\nيُحذف دخولك وهاتفك وإيميلك. وإن أردت إزالة اسمك أو صورتك من الشجرة أيضاً فسيتواصل معك.")) return;
+      if (memberSend([{ t: "sug", x: { id: newId("S"), category: "طلب حذف حساب", text: "أطلب حذف حسابي وبياناتي من التطبيق.", dateStr: new Date().toLocaleDateString("ar-EG") } }])) { closeModal("lockModal"); toast("أُرسل طلبك إلى الأدمن"); }
+    }
+    /* جمع المال متوقف في الشجرة المشتركة حتى يفعّله الأدمن بعد أن يتأكد من القانون في بلده */
+    const moneyOpen = () => !cloudOn || Boolean(fund.moneyOn);
+    function moneySwitch() {
+      if (currentRole !== "admin") return;
+      if (fund.moneyOn) { if (confirm("إيقاف المساهمات المالية؟ تختفي طرق الدفع عند الأعضاء، وتبقى السجلات.")) { fund.moneyOn = 0; saveFund(); renderAdmin(); toast("توقفت المساهمات المالية"); } return; }
+      lockSheet("قبل تفعيل جمع المال", `<div style="line-height:1.9;font-size:14.5px;"><p style="margin:0 0 8px;">جمع التبرعات قد يحتاج إلى <b>ترخيص</b> حسب البلد، وفي بعض البلدان، ومنها البحرين، عقوبة على الجمع دونه. رسالة إخلاء المسؤولية لا تغني عن الترخيص.</p><p style="margin:0 0 8px;">اسأل الجهة الرسمية في بلدك أولاً. في البحرين: وزارة التنمية الاجتماعية.</p><p style="margin:0 0 12px;">المساعدة بغير المال، كالدواء والتطوع والاطمئنان على الكبار، تعمل دون تفعيل هذا الخيار.</p></div><label style="display:flex;gap:10px;align-items:flex-start;margin-bottom:12px;"><input type="checkbox" id="mnOk" onchange="mnGo.disabled=!this.checked" style="width:22px;height:22px;flex-shrink:0;" /> تأكدت أن جمع المال بهذه الطريقة مسموح لي في بلدي، وأتحمل مسؤولية ذلك</label><button class="btn btn-block" id="mnGo" disabled onclick="moneyEnable()">تفعيل المساهمات المالية</button><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal')">إبقاؤها متوقفة</button>`);
+    }
+    function moneyEnable() { if (currentRole !== "admin" || !document.getElementById("mnOk").checked) return; fund.moneyOn = Date.now(); saveFund(); closeModal("lockModal"); renderAdmin(); toast("فُعّلت المساهمات المالية"); }
+
+    /* ===== مستنداتي =====
+       تبقى في هذا الهاتف وحده ولا تُرسل إلى أي خادم، ولا يراها الأدمن.
+       المواعيد مقفلة بمفتاح لا يخرج من الهاتف، والصور مقفلة به وبرمز يختاره صاحبها معاً. */
+    const DOCS = { id: ["🪪", "بطاقة هوية"], passport: ["🛂", "جواز سفر"], residence: ["🏠", "إقامة"], licence: ["🚗", "رخصة قيادة"], health: ["🏥", "تأمين صحي"], other: ["📄", "مستند آخر"] };
+    const DOC_SOON = 60; let vault = null, vaultKey = null, vaultDev = null, vaultTimer = 0, vaultPick = 0;
+    const vaultId = () => session ? session.id : "";
+    const canDocs = () => myLevel() === 2;
+    function vaultDb() { return new Promise((res, rej) => { const r = indexedDB.open("juzoor_vault", 1); r.onupgradeneeded = () => r.result.createObjectStore("v"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+    async function vaultOp(mode, fn) { const d = await vaultDb(); try { return await new Promise((res, rej) => { const t = d.transaction("v", mode), q = fn(t.objectStore("v")); t.oncomplete = () => res(q && q.result); t.onerror = t.onabort = () => rej(t.error); }); } finally { d.close(); } }
+    const vaultGet = k => vaultOp("readonly", o => o.get(k)), vaultPut = (k, x) => vaultOp("readwrite", o => o.put(x, k)), vaultDel = k => vaultOp("readwrite", o => o.delete(k));
+    const vOpen = async (key, x, ctx) => new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: x.iv, additionalData: enc8(ctx) }, key, x.c));
+    async function vaultLoad() {
+      const id = vaultId(); vault = null; vaultKey = vaultDev = null; if (!id || !cloudOn) return;
+      try {
+        vaultDev = await vaultGet("dev:" + id); if (!vaultDev) { vaultDev = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]); await vaultPut("dev:" + id, vaultDev); }
+        const m = await vaultGet("meta:" + id); const v = m ? JSON.parse(new TextDecoder().decode(await vOpen(vaultDev, m, "meta|" + id))) : { docs: [] }; if (id === vaultId()) vault = v;
+      } catch { vault = null; }
+    }
+    async function vaultSave() { const id = vaultId(), [iv, c] = await lockBytes(vaultDev, enc8(JSON.stringify(vault)), "meta|" + id); await vaultPut("meta:" + id, { iv, c }); }
+    function vaultLock() { vaultKey = null; clearTimeout(vaultTimer); document.querySelectorAll(".doc-img").forEach(x => x.remove()); }
+    function vaultTouch() { clearTimeout(vaultTimer); vaultTimer = setTimeout(() => { if (vaultKey) { vaultLock(); closeModal("lockModal"); toast("أُقفلت المستندات"); } }, 120000); }
+    // الخروج من التطبيق يقفلها، إلا أثناء فتح الكاميرا
+    document.addEventListener("visibilitychange", () => { if (document.hidden && vaultKey && Date.now() > vaultPick) { vaultLock(); closeModal("lockModal"); } });
+    const docDays = d => { if (!d.exp) return null; const [y, m, z] = d.exp.split("-").map(Number), n = new Date(); return Math.round((Date.UTC(y, m - 1, z) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / DAY); };
+    function docWhen(d) { const n = docDays(d); return n === null ? "بلا تاريخ انتهاء" : n < 0 ? "انتهى" : n === 0 ? "ينتهي اليوم" : n <= DOC_SOON ? n === 1 ? "ينتهي غداً" : n === 2 ? "باقٍ يومان" : `باقٍ ${n} ${n <= 10 ? "أيام" : "يوماً"}` : `حتى ${new Date(d.exp + "T12:00").toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" })}`; }
+    const docsDue = () => (vault ? vault.docs : []).filter(d => { const n = docDays(d); return n !== null && n <= DOC_SOON; }).sort((a, b) => docDays(a) - docDays(b));
+    function todayDocs() { const L = docsDue(); return L.length ? `<div class="td"><h3>🔔 مستنداتك</h3>${L.slice(0, 4).map(d => `<div>${DOCS[d.type][0]} ${esc(d.label || DOCS[d.type][1])}: <b style="${docDays(d) <= 14 ? "color:var(--danger);" : ""}">${docWhen(d)}</b></div>`).join("")}<button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('todayModal');openDocs()">فتح مستنداتي</button></div>` : ""; }
+    async function openDocs() {
+      if (!vault) await vaultLoad(); if (!vault) return toast("تعذر فتح المستندات على هذا المتصفح");
+      if (!vault.agree) return docsTerms();
+      const L = vault.docs.slice().sort((a, b) => (docDays(a) ?? 1e9) - (docDays(b) ?? 1e9));
+      lockSheet("🗂️ مستنداتي", `<p class="hint" style="margin-bottom:10px;">في هذا الهاتف فقط. لا يراها الأدمن ولا أي عضو.</p>${L.map(d => { const n = docDays(d); return `<div class="list-row" onclick="openDoc('${d.id}')"><div class="lr-info"><strong>${DOCS[d.type][0]} ${esc(d.label || DOCS[d.type][1])}</strong><span style="${n !== null && n <= DOC_SOON ? "color:var(--danger);font-weight:700;" : ""}">${docWhen(d)}${d.photos.length ? ` · 🔒 ${d.photos.length} صورة` : ""}</span></div></div>`; }).join("") || `<p>أضف جوازك أو إقامتك أو تأمينك، وننبهك قبل انتهائه بشهرين عندما تفتح التطبيق.</p>`}
+        <button class="btn btn-block" style="margin-top:10px;" id="docAdd" onclick="openDoc('')">+ إضافة مستند</button><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="docsTerms(true)">إخلاء المسؤولية</button>`);
+    }
+    function docsTerms(again = false) {
+      lockSheet("قبل أن تضيف مستنداتك", `<div style="line-height:1.9;font-size:14.5px;"><p style="margin:0 0 8px;"><b>1.</b> هذه الخدمة للتسهيل فقط، ولا تغني عن المستند الأصلي.</p><p style="margin:0 0 8px;"><b>2.</b> تُحفظ مستنداتك في هذا الهاتف وحده. قد تضيع نهائياً إذا ضاع الهاتف أو تعطل، أو حُذف التطبيق أو بيانات المتصفح، أو نسيت الرمز، ولا يستطيع أحد استرجاعها.</p><p style="margin:0 0 8px;"><b>3.</b> أنت مسؤول عن الاحتفاظ بالأصل، وعن حماية هاتفك ورمزك، وعمّن تريه مستنداتك.</p><p style="margin:0 0 8px;"><b>4.</b> التنبيه يظهر عند فتح التطبيق فقط، فلا تعتمد عليه وحده في المواعيد.</p><p style="margin:0 0 8px;"><b>5.</b> أضف مستنداتك، أو مستندات من أذن لك بذلك.</p><p style="margin:0 0 12px;"><b>6.</b> لا يتحمل التطبيق ولا القائمون عليه مسؤولية ضياع هذه المعلومات أو اطلاع غيرك عليها أو تأخر التنبيه، ولا ما ينتج عن ذلك، في حدود ما يسمح به القانون.</p></div>
+        ${again ? `<p class="hint">وافقت عليه في ${new Date(vault.agree.at).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" })}.</p><button class="btn btn-block" onclick="openDocs()">رجوع</button>` : `<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px;"><input type="checkbox" id="docOk" onchange="docGo.disabled=!this.checked" style="width:22px;height:22px;flex-shrink:0;" /> قرأت ما سبق وأوافق عليه</label><button class="btn btn-block" id="docGo" disabled onclick="docsAgree()">متابعة</button>`}`);
+    }
+    async function docsAgree() { if (!vault || !document.getElementById("docOk").checked) return; vault.agree = { v: 1, at: Date.now() }; try { await vaultSave(); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { vault.agree = null; return toast("تعذر الحفظ على هذا المتصفح"); } openDocs(); }
+    function openDoc(id) {
+      const d = vault.docs.find(x => x.id === id) || { id: "", type: "passport", label: "", exp: "", photos: [] }, gold = canDocs();
+      lockSheet(id ? "تعديل مستند" : "إضافة مستند", `<form onsubmit="saveDoc(event,'${d.id}')"><div class="field"><label for="dcType">النوع</label><select id="dcType">${Object.entries(DOCS).map(([k, x]) => `<option value="${k}" ${k === d.type ? "selected" : ""}>${x[0]} ${x[1]}</option>`).join("")}</select></div>
+        <div class="field"><label for="dcLabel">لمن هو؟ (اختياري)</label><input id="dcLabel" maxlength="60" value="${esc(d.label)}" placeholder="مثال: جواز ابنتي" /></div><div class="field"><label for="dcExp">تاريخ الانتهاء</label><input id="dcExp" type="date" dir="ltr" value="${esc(d.exp)}" /></div><button class="btn btn-block">حفظ</button></form>
+        ${id ? `<div class="sup" style="margin-top:14px;"><b>🔒 صور المستند (${d.photos.length} من 4)</b>${gold || d.photos.length ? `<div id="docPhotos" style="margin-top:8px;">${vaultKey ? "" : `<button type="button" class="btn btn-soft btn-block" id="docShow" onclick="vaultAsk('${id}')">${d.photos.length ? "عرض الصور" : "إضافة صورة"}</button>`}</div>` : `<br/>تصوير المستندات وحفظها مفتوح للعضو الذهبي. تنبيه الانتهاء مفتوح للجميع.`}</div><button class="btn btn-danger btn-block" style="margin-top:10px;" onclick="deleteDoc('${id}')">حذف المستند</button>` : `<p class="hint" style="margin-top:10px;">بعد الحفظ تستطيع إضافة الصور${gold ? "" : " إن كنت عضواً ذهبياً"}.</p>`}
+        <button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="openDocs()">رجوع</button>`);
+      if (id && vaultKey) showDocPhotos(id);
+    }
+    async function saveDoc(e, id) {
+      e.preventDefault(); const v = x => document.getElementById(x).value.trim(), type = v("dcType"), exp = v("dcExp"); if (!DOCS[type]) return; if (exp && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) return toast("التاريخ غير صحيح");
+      let d = vault.docs.find(x => x.id === id); const isNew = !d; if (isNew) { if (vault.docs.length >= 40) return toast("بلغت الحد الأعلى: 40 مستنداً"); d = { id: newId("D"), photos: [] }; vault.docs.push(d); }
+      Object.assign(d, { type, label: v("dcLabel").slice(0, 60), exp });
+      try { await vaultSave(); toast("تم الحفظ في هذا الهاتف"); isNew && canDocs() ? openDoc(d.id) : openDocs(); } catch { toast("تعذر الحفظ. قد تكون ذاكرة المتصفح ممتلئة"); vaultLoad(); }
+    }
+    async function deleteDoc(id) { const d = vault.docs.find(x => x.id === id); if (!d || !confirm("حذف هذا المستند وصوره نهائياً من هذا الهاتف؟")) return; for (const p of d.photos) await vaultDel(`ph:${vaultId()}:${p}`).catch(() => {}); vault.docs = vault.docs.filter(x => x !== d); await vaultSave(); openDocs(); }
+    /* الرمز: يُشتق منه مفتاح الصور، ولا يُحفظ في أي مكان */
+    function vaultAsk(id) {
+      const first = !vault.salt;
+      lockSheet(first ? "اختر رمزاً للصور" : "رمز المستندات", `<p class="hint" style="margin-bottom:10px;">${first ? "6 أحرف أو أرقام على الأقل، وغير كلمة مرور التطبيق. إن نسيته تضيع الصور." : "اكتب رمزك لفتح الصور."}</p><form onsubmit="vaultUnlock(event,'${id}')"><div class="field"><label for="vkA">الرمز</label><input id="vkA" type="password" required minlength="6" autocomplete="off" dir="ltr" style="text-align:right;" /></div>${first ? `<div class="field"><label for="vkB">أعد كتابته</label><input id="vkB" type="password" required autocomplete="off" dir="ltr" style="text-align:right;" /></div>` : ""}<button class="btn btn-block" id="vkGo">${first ? "حفظ الرمز" : "فتح"}</button></form>${first ? "" : `<button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="vaultForgot('${id}')">نسيت الرمز</button>`}<button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="openDoc('${id}')">رجوع</button>`);
+    }
+    async function vaultUnlock(e, id) {
+      e.preventDefault(); const a = document.getElementById("vkA").value, b = document.getElementById("vkB"), go = document.getElementById("vkGo"), uid = vaultId();
+      if (b) { if (a !== b.value) return toast("الرمزان غير متطابقين"); if (/^(.)\1+$/.test(a) || "01234567890".includes(a) || "09876543210".includes(a)) return toast("هذا الرمز سهل التخمين. اختر غيره"); }
+      if ((vault.until || 0) > Date.now()) return toast(`محاولات كثيرة. حاول بعد ${Math.ceil((vault.until - Date.now()) / 60000)} دقيقة`);
+      go.disabled = true; go.textContent = "لحظة...";
+      try {
+        const salt = vault.salt || hex(rnd(16)), key = await aesKey(await hkdf(await stretch(a, "vault|" + uid + "|" + salt, 600000), "docs"));
+        if (b) { const [iv, c] = await lockBytes(key, enc8("ok"), "check"); vault.salt = salt; vault.check = [b64(iv), b64(c)]; }
+        else try { await vOpen(key, { iv: unb64(vault.check[0]), c: unb64(vault.check[1]) }, "check"); } catch { vault.fails = (vault.fails || 0) + 1; if (vault.fails >= 5) vault.until = Date.now() + 6e4 * 5 * 2 ** Math.min(vault.fails - 5, 6); await vaultSave(); go.disabled = false; go.textContent = "فتح"; return toast("الرمز غير صحيح"); }
+        vault.fails = 0; vault.until = 0; await vaultSave(); vaultKey = key; vaultTouch(); openDoc(id);
+      } catch { go.disabled = false; toast("تعذر الفتح"); }
+    }
+    async function vaultForgot(id) {
+      if (!confirm("لا يمكن استرجاع الرمز. هل تريد حذف كل صور المستندات واختيار رمز جديد؟\n\nتبقى أسماء المستندات ومواعيدها.")) return;
+      for (const d of vault.docs) { for (const p of d.photos) await vaultDel(`ph:${vaultId()}:${p}`).catch(() => {}); d.photos = []; }
+      delete vault.salt; delete vault.check; vault.fails = 0; vault.until = 0; await vaultSave(); vaultAsk(id);
+    }
+    async function showDocPhotos(id) {
+      const d = vault.docs.find(x => x.id === id), el = document.getElementById("docPhotos"), uid = vaultId(); if (!d || !el || !vaultKey) return; vaultTouch(); const out = [];
+      for (const p of d.photos) try { const x = await vaultGet(`ph:${uid}:${p}`), in1 = await vOpen(vaultDev, x, "ph1|" + p), raw = await vOpen(vaultKey, { iv: in1.slice(0, 12), c: in1.slice(12) }, `ph2|${uid}|${p}`), u = new TextDecoder().decode(raw); if (PH_RE.test(u)) out.push(`<div style="margin-bottom:10px;"><img class="doc-img" src="${u}" alt="صورة المستند" style="width:100%;border-radius:12px;display:block;" /><button type="button" class="btn btn-danger" style="min-height:36px;padding:4px 12px;margin-top:6px;" onclick="deleteDocPhoto('${id}','${p}')">حذف الصورة</button></div>`); } catch { out.push(`<p>تعذر فتح صورة. <button type="button" class="btn btn-danger" onclick="deleteDocPhoto('${id}','${p}')">حذفها</button></p>`); }
+      if (!vaultKey || !document.getElementById("docPhotos")) return;
+      el.innerHTML = out.join("") + (d.photos.length < 4 ? canDocs() ? `<div class="row2"><button type="button" class="btn btn-soft" onclick="pickDoc('docCam')">📷 تصوير</button><button type="button" class="btn btn-soft" onclick="pickDoc('docGal')">🖼️ من المعرض</button></div><input type="file" id="docCam" accept="image/*" capture="environment" hidden onchange="addDocPhoto(this,'${id}')" /><input type="file" id="docGal" accept="image/*" hidden onchange="addDocPhoto(this,'${id}')" /><p class="hint" style="margin-top:8px;">إن بقيت الصورة الأصلية في معرض هاتفك فاحذفها من هناك أيضاً.</p>` : `<p class="hint">إضافة صور جديدة للعضو الذهبي. صورك السابقة تبقى لك.</p>` : "");
+    }
+    function pickDoc(id) { vaultPick = Date.now() + 180000; clearTimeout(vaultTimer); vaultTimer = setTimeout(() => { vaultLock(); closeModal("lockModal"); }, 180000); document.getElementById(id).click(); }
+    async function addDocPhoto(inp, id) {
+      const f = inp.files[0]; inp.value = ""; vaultPick = 0; const d = vault && vault.docs.find(x => x.id === id); if (!f || !d || !vaultKey || !canDocs() || d.photos.length >= 4) return;
+      const url = URL.createObjectURL(f), img = new Image(); vaultTouch();
+      try {
+        await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+        const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); // إعادة الرسم تحذف الموقع المخفي داخل الصورة
+        const p = newId("X"), uid = vaultId(), [i2, c2] = await lockBytes(vaultKey, enc8(c.toDataURL("image/jpeg", 0.85)), `ph2|${uid}|${p}`), in1 = new Uint8Array(12 + c2.length); in1.set(i2); in1.set(c2, 12);
+        const [iv, cc] = await lockBytes(vaultDev, in1, "ph1|" + p); await vaultPut(`ph:${uid}:${p}`, { iv, c: cc }); d.photos.push(p); await vaultSave(); toast("حُفظت الصورة مقفلة في هذا الهاتف"); openDoc(id);
+      } catch { toast("تعذر حفظ الصورة"); } finally { URL.revokeObjectURL(url); }
+    }
+    async function deleteDocPhoto(id, p) { const d = vault.docs.find(x => x.id === id); if (!d || !confirm("حذف هذه الصورة نهائياً؟")) return; await vaultDel(`ph:${vaultId()}:${p}`); d.photos = d.photos.filter(x => x !== p); await vaultSave(); openDoc(id); }
+
     // لوحة الأدمن للحسابات
     async function cloudLoadAdmin() { try { const r = await rpc("list_admin"); if (!ck || !ck.priv) return; if (cloudReady) await cloudSync(); if (!ck) return; // الشجرة أولاً، ثم ما يخص أفرادها
       for (const m of r.members) if (m.sealed) try { const own = m.sealed.split(".").length === 3; m.info = own ? await unbox(ck.ak, m.sealed, "member|" + m.user_id) : await unseal(ck.priv, m.sealed, "apply"); m.trusted = own && m.info.pub === m.pub_key; } catch { m.info = null; }
       for (const i of [...r.invites, ...(r.used ||= [])]) try { const x = await unbox(ck.ak, i.label, "label"); i.label = x.n || String(x); i.phone = x.p || ""; } catch { i.label = "دعوة"; }
       for (const x of (r.support ||= [])) try { const o = await unseal(ck.priv, x.body, "support"), str = (t, n) => String(t || "").slice(0, n); x.m = { name: str(o.name, 80), contact: str(o.contact, 120), kind: str(o.kind, 40), text: str(o.text, 800) }; } catch { x.m = null; }
-      r.resets = r.resets || []; r.loaded = true; cloudAdmin = r; await readInbox(r.inbox || []); await readDecided(r); await readEdits(r); cloudSoon(); updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
+      r.resets = r.resets || []; r.loaded = true; cloudAdmin = r; await readInbox(r.inbox || []); await readDecided(r); await readEdits(r); cloudSoon(); updatePendingDot(); const f = document.activeElement; if (activeTab === "admin" && !(f && f.matches("#adminContainer input, #adminContainer select, #adminContainer textarea"))) renderAdmin(); } catch {} }
     async function cloudDo(fn, msg) { try { const r = await fn(); await cloudLoadAdmin(); if (msg) toast(msg); return r; } catch (e) { toast(e.message || "تعذر التنفيذ"); } }
     async function cloudInvite() {
       const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
-      const ph = normPhone(document.getElementById("invPhone").value); if (ph.replace("+", "").length < 8) return toast("اكتب رقم هاتف المدعو كاملاً");
+      const ph = readPhone("invPhone"); if (!ph) return;
       const raw = randomCode(10), done = await cloudDo(async () => { await rpc("create_invite", { hash: await shaHex(raw), label_box: await box(ck.ak, { n: label, p: ph }, "label") }); return 1; }); if (!done) return;
       const code = (raw + await pubTag(ck.pub)).match(/.{4}/g).join("-");
       lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال يومين، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button><button class="btn btn-soft btn-block" id="copyCode" style="margin-top:8px;" onclick="copyInvite('${esc(code)}')">نسخ الرمز فقط</button>`);
@@ -1913,7 +2050,7 @@
       } finally { btn.disabled = false; }
     }
     function cloudAccountSheet() {
-      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `${cloudMember && fund.view && (fund.view.reqs || []).length ? `<div class="sup" style="margin-bottom:12px;"><b>اقتراحاتك بانتظار الأدمن (${fund.view.reqs.length})</b><br/>${fund.view.reqs.map(esc).join("، ")}</div>` : ""}<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npO">كلمة المرور الحالية</label><input id="npO" type="password" required autocomplete="current-password" /></div><div class="field"><label for="npA">كلمة مرور جديدة (10 أحرف على الأقل)</label><input id="npA" type="password" minlength="10" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
+      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `<button class="btn btn-soft btn-block" id="btnDocs" style="margin-bottom:12px;" onclick="openDocs()">🗂️ مستنداتي ومواعيد انتهائها${docsDue().length ? ` (${docsDue().length} 🔔)` : ""}</button><div class="row2" style="margin-bottom:12px;"><button class="btn btn-soft" onclick="openTerms()">📄 الشروط والخصوصية</button>${cloudMember ? `<button class="btn btn-soft" id="btnAskDel" onclick="askDelete()">طلب حذف حسابي</button>` : ""}</div>${cloudMember && fund.view && (fund.view.reqs || []).length ? `<div class="sup" style="margin-bottom:12px;"><b>اقتراحاتك بانتظار الأدمن (${fund.view.reqs.length})</b><br/>${fund.view.reqs.map(esc).join("، ")}</div>` : ""}<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npO">كلمة المرور الحالية</label><input id="npO" type="password" required autocomplete="current-password" /></div><div class="field"><label for="npA">كلمة مرور جديدة (10 أحرف على الأقل)</label><input id="npA" type="password" minlength="10" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
     }
     async function cloudNewPass(e) {
       e.preventDefault(); const a = document.getElementById("npA").value; if (a !== document.getElementById("npB").value) return toast("كلمتا المرور غير متطابقتين");
@@ -1960,9 +2097,9 @@
           <div class="row2" style="margin-top:8px;">${person ? b("✓ موافقة", `cloudApprove('${m.user_id}','${person}')`, "btn-success") : b("✓ قبول", `cloudApprove('${m.user_id}')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div><div style="margin-top:8px;">${b(person ? "تغيير الشخص" : "هو موجود في الشجرة: اختره", `cloudPick('${m.user_id}')`)}</div></div>`; }).join("")}</div>` : ""}
         ${(L => L.length ? `<div class="card"><h2>🔑 نسوا كلمة المرور (${L.length})</h2>${L.map(m => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(memberName(m))}</strong><span>ينتظر موافقتك</span></div>${b("تحقق", `cloudResetSheet('${m.user_id}')`, "btn-success")}</div>`).join("")}</div>` : "")(rest.filter(m => cloudAdmin.resets.some(x => x.member === m.user_id)))}
         ${editsHtml(b)}${supportHtml(day, b)}
-        <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" style="flex:1;min-width:0;" /><input id="invPhone" inputmode="tel" dir="ltr" placeholder="رقم هاتفه" aria-label="رقم هاتف المدعو" style="flex:1;min-width:0;text-align:right;" /></div><button class="btn btn-block" style="margin-bottom:10px;" onclick="cloudInvite()">إنشاء رمز</button><div class="row2" style="margin-bottom:10px;"><button class="btn btn-soft" onclick="shareInstall()">📲 إرسال رابط التثبيت</button><button class="btn btn-soft" id="cpInst" onclick="copyInstall()">نسخ الرابط</button></div>
+        <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" style="flex:1;min-width:0;" /></div><div class="field">${phoneBox("invPhone", "", 'aria-label="رقم هاتف المدعو"')}</div><button class="btn btn-block" style="margin-bottom:10px;" onclick="cloudInvite()">إنشاء رمز</button><div class="row2" style="margin-bottom:10px;"><button class="btn btn-soft" onclick="shareInstall()">📲 إرسال رابط التثبيت</button><button class="btn btn-soft" id="cpInst" onclick="copyInstall()">نسخ الرابط</button></div>
           ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>${x.phone ? `<bdi dir="ltr">${esc(x.phone)}</bdi> · ` : ""}حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
-        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2><input type="hidden" id="apId" /><input type="hidden" id="edId" />${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info" style="flex:1 0 100%;"><strong>${esc(memberName(m))}</strong>${m.editor ? `<span class="tag gold">🌿 مشرف فرع ${esc((people[m.info && m.info.branch] || {}).name || "")}</span>` : ""}<span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}${m.info && !people[m.info.person] ? ` · ${esc(m.info.rel || "غير مربوط بالشجرة")}` : ""}</span>${contactHtml(m)}</div>
+        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2><input type="hidden" id="apId" /><input type="hidden" id="edId" />${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info" style="flex:1 0 100%;"><strong>${esc(memberName(m))}</strong>${m.editor ? `<span class="tag gold">🌿 مشرف فرع ${esc((people[m.info && m.info.branch] || {}).name || "")}</span>` : ""}<span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}${m.info && !people[m.info.person] ? ` · ${esc(m.info.rel || "غير مربوط بالشجرة")}` : ""}${m.status === "active" ? memberTerms(m.user_id) ? ` · ✓ وافق على الشروط ${day(memberTerms(m.user_id).at)}` : " · لم يوافق على الشروط بعد" : ""}</span>${contactHtml(m)}</div>
           ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_status',{member:'${m.user_id}',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${m.trusted && m.status === "active" && !m.last_seen ? b("إبلاغه بالقبول", `cloudTell('${m.user_id}')`) : ""}${m.trusted && m.status === "active" && !people[m.info.person] ? b("ربط بالشجرة", `cloudPick('${m.user_id}')`) : ""}${m.trusted && m.status === "active" ? m.editor ? b("إيقاف الإشراف", `cloudSetEditor('${m.user_id}',null)`) : b("تعيين مشرف", `pickEditor('${m.user_id}')`) : ""}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
     }
     if (cloudOn) {
@@ -2018,6 +2155,27 @@
       auth.fails[kind] = f; saveAuth();
     }
     function lockMsg(kind) { const m = lockLeft(kind); return m ? `محاولات خاطئة كثيرة. حاول مجدداً بعد ${m} دقيقة.` : ""; }
+    /* كل رقم يُكتب مع رمز الدولة. الرقم الثالث: أطوال الرقم المحلي المقبولة بعد حذف الصفر الأول */
+    const DIAL = { 973: ["البحرين", [8]], 963: ["سوريا", [8, 9]], 966: ["السعودية", [9]], 971: ["الإمارات", [8, 9]], 965: ["الكويت", [8]], 974: ["قطر", [8]], 968: ["عُمان", [8]], 962: ["الأردن", [8, 9]], 961: ["لبنان", [7, 8]], 964: ["العراق", [8, 9, 10]], 970: ["فلسطين", [8, 9]], 967: ["اليمن", [7, 8, 9]], 20: ["مصر", [8, 9, 10]], 249: ["السودان", [9]], 218: ["ليبيا", [8, 9]], 216: ["تونس", [8]], 213: ["الجزائر", [8, 9]], 212: ["المغرب", [9]], 90: ["تركيا", [10]], 49: ["ألمانيا"], 46: ["السويد"], 31: ["هولندا"], 43: ["النمسا"], 45: ["الدنمارك"], 47: ["النرويج"], 32: ["بلجيكا"], 41: ["سويسرا"], 33: ["فرنسا"], 44: ["بريطانيا"], 39: ["إيطاليا"], 34: ["إسبانيا"], 30: ["اليونان"], 7: ["روسيا"], 1: ["أمريكا وكندا", [10]], 55: ["البرازيل"], 54: ["الأرجنتين"], 58: ["فنزويلا"], 61: ["أستراليا"], 60: ["ماليزيا"], 91: ["الهند", [10]] };
+    const CC_KEY = "juzoor_cc_v57";
+    function dialOf(v) { const d = normPhone(v); if (!d.startsWith("+")) return ["", d]; for (const n of [3, 2, 1]) if (DIAL[d.slice(1, 1 + n)]) return [d.slice(1, 1 + n), d.slice(1 + n)]; return ["+", d]; }
+    function dialOptions(cc) { return `<option value="">رمز الدولة</option>${Object.entries(DIAL).sort((a, b) => a[1][0].localeCompare(b[1][0], "ar")).map(([k, x]) => `<option value="${k}" ${k === cc ? "selected" : ""}>${x[0]} +${k}</option>`).join("")}<option value="+" ${cc === "+" ? "selected" : ""}>دولة أخرى</option>`; }
+    // remember: يقترح آخر دولة استُعملت على هذا الهاتف. في التسجيل نتركها فارغة ليختارها بنفسه
+    function phoneBox(id, value = "", attrs = "", remember = true) {
+      let [cc, n] = dialOf(value); if (!cc && !n && remember) try { const x = localStorage.getItem(CC_KEY); if (x === "+" || DIAL[x]) cc = x; } catch {}
+      return `<div dir="rtl" style="display:flex;gap:8px;"><select id="${id}C" aria-label="رمز الدولة" style="flex:0 0 46%;min-width:0;">${dialOptions(cc)}</select><input id="${id}" inputmode="tel" dir="ltr" style="flex:1;min-width:0;text-align:right;" value="${esc(n)}" placeholder="الرقم" ${attrs} /></div>`;
+    }
+    // تعيد الرقم كاملاً مثل +97333001234، أو تعرض سبب الخطأ وتعيد null
+    function readPhone(id, fail = toast, optional = false) {
+      const raw = normPhone(document.getElementById(id).value), cc = document.getElementById(id + "C").value; if (!raw && optional) return "";
+      const bad = m => { fail(m); return null; }; if (!raw) return bad("اكتب رقم الهاتف.");
+      let out = raw;
+      if (!raw.startsWith("+")) { if (!cc) return bad("اختر رمز الدولة قبل رقم الهاتف."); if (cc === "+") return bad("اكتب الرقم كاملاً ويبدأ بعلامة + ثم رمز الدولة."); const d = raw.replace(/^0+/, ""); out = "+" + (d.length > 10 && d.startsWith(cc) ? "" : cc) + d; }
+      const [k, n] = dialOf(out), len = DIAL[k] && DIAL[k][1], loc = n.replace(/^0+/, "");
+      if (k === "+" ? !/^\+[1-9]\d{7,14}$/.test(out) : len ? !len.includes(loc.length) : loc.length < 6 || loc.length > 12) return bad(DIAL[k] ? `الرقم لا يناسب ${DIAL[k][0]}. تأكد من رمز الدولة ومن عدد الأرقام.` : "الرقم غير صحيح. تأكد من رمز الدولة.");
+      try { if (cc || k) localStorage.setItem(CC_KEY, DIAL[k] ? k : "+"); } catch {}
+      return DIAL[k] ? "+" + k + loc : out;
+    }
     function normPhone(v) { return latinDigits(v).replace(/[^\d+]/g, "").replace(/^00/, "+"); }
 
     // 0944123456 و +963944123456 رقم واحد: نقارن آخر 9 أرقام
@@ -2123,10 +2281,11 @@
         <div class="field"><label for="gKind">السؤال الثالث</label><select id="gKind" onchange="document.querySelector('label[for=gThird]').textContent=KIND_LABEL[this.value]"><option value="sister">إحدى الأخوات</option><option value="brother">ليس لي أخت: أحد الإخوة</option><option value="gmom">ليس لي إخوة: الجدة</option></select></div>
         ${field("gThird", KIND_LABEL.sister, 'autocomplete="off"')}`}
         <h2>بيانات الدخول</h2>
-        ${field("gPhone", "رقم هاتفك", 'inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right;"')}
+        ${cloudOn ? `<div class="field"><label for="gPhone">رقم هاتفك مع رمز الدولة</label>${phoneBox("gPhone", "", 'required autocomplete="tel-national"', false)}</div>` : field("gPhone", "رقم هاتفك", 'inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right;"')}
         ${cloudOn ? field("gMail", "إيميلك (للدخول وخبر القبول)", `type="email" maxlength="120" autocomplete="email" ${ltr}`) : ""}
         ${field("gPass", `كلمة مرور جديدة (${cloudOn ? 10 : 8} أحرف على الأقل)`, `type="password" minlength="${cloudOn ? 10 : 8}" autocomplete="new-password"`)}
         ${field("gPass2", "أعد كتابة كلمة المرور", 'type="password" autocomplete="new-password"')}
+        ${cloudOn ? `${termsBox()}<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px;font-size:14px;"><input type="checkbox" id="gTerms" style="width:22px;height:22px;flex-shrink:0;" /> قرأت الشروط وأوافق عليها</label>` : ""}
         <button class="btn btn-block">إرسال طلب التسجيل</button>
         <p class="hint" style="margin-top:10px;">لا يُفتح الحساب إلا بعد موافقة الأدمن.</p>`;
       const adminSide = ["admin", "forgot", "mforgot", "support", "install"].includes(gateMode);
@@ -2135,7 +2294,7 @@
       const who = `<div class="seg"><button type="button" class="${gateMode === "mforgot" ? "active" : ""}" onclick="gateMode='mforgot';renderGate()">أنا عضو</button><button type="button" class="${gateMode === "forgot" ? "active" : ""}" onclick="gateMode='forgot';renderGate()">أنا الأدمن</button></div>`;
       const last = gateMode === "mforgot" ? resetSaved() : "";
       const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك أو إيميلك", `autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (10 أحرف على الأقل)", 'type="password" minlength="10" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
-      const support = `<p class="hint" style="margin-bottom:12px;">اكتب لنا ما المشكلة، وسنتواصل معك. لا تكتب كلمة المرور هنا.</p>${field("spName", "اسمك", 'maxlength="80" autocomplete="name"')}${field("spContact", "رقم هاتفك أو إيميلك لنرد عليك", `maxlength="120" ${ltr}`)}
+      const support = `<p class="hint" style="margin-bottom:12px;">اكتب لنا ما المشكلة، وسنتواصل معك. لا تكتب كلمة المرور هنا.</p>${field("spName", "اسمك", 'maxlength="80" autocomplete="name"')}${field("spContact", "رقمك مع رمز الدولة، أو إيميلك، لنرد عليك", `maxlength="120" ${ltr}`)}
         <div class="field"><label for="spKind">المشكلة</label><select id="spKind">${SUPPORT_KINDS.map(x => `<option>${x}</option>`).join("")}</select></div>
         <div class="field"><label for="spText">اشرح باختصار</label><textarea id="spText" rows="4" maxlength="800" required></textarea></div><button class="btn btn-block">إرسال</button>`;
       const cloudForgot = `<p class="hint" style="margin-bottom:12px;">اكتب رمز الاسترداد الذي حفظته على الورقة.</p>${field("gEmail", "إيميل الأدمن", `type="email" autocomplete="username" ${ltr}`)}${field("gRec", "رمز الاسترداد", `autocomplete="off" ${ltr}`)}${pass2}<button class="btn btn-block">تغيير ودخول</button>`;
@@ -2150,6 +2309,7 @@
             : cloudOn ? `<button class="gate-link" onclick="gateMode='mforgot';renderGate()">نسيت كلمة المرور؟</button>` : `<button class="gate-link" onclick="gateMode='admin';renderGate()">دخول الأدمن</button>`}
           ${cloudOn && !gatePreview && !isApp() && !["install", "e2e"].includes(gateMode) ? `<button class="gate-link" id="askInstall" onclick="gateMode='install';renderGate()">📲 ثبّت التطبيق على هاتفك</button>` : ""}
           ${cloudOn && !done && !gatePreview && !["support", "e2e"].includes(gateMode) ? `<button class="gate-link" id="askHelp" onclick="gateMode='support';renderGate()">💬 واجهت مشكلة؟ اطلب الدعم</button>` : ""}
+          ${cloudOn && !gatePreview && gateMode === "login" ? termsBox() : ""}
         </div>`;
       document.getElementById("gate").scrollTop = 0;
     }
@@ -2399,6 +2559,7 @@
       home: ["🏠", "سكن وأغراض", ["سكن مؤقت", "إصلاح منزل", "أثاث أو أجهزة", "طعام", "ملابس", "تدفئة"], ["سكن مؤقت", "إصلاحات منزلية", "أثاث أو أجهزة", "طعام", "ملابس", "تدفئة"]]
     };
     const isDrug = sub => sub.includes("دواء");
+    const PTS = { add: [10, "اقترح فرداً جديداً ووافق عليه الأدمن"], photo: [5, "أضاف صورة ووافق عليها الأدمن"], edit: [3, "صحّح معلومة ووافق عليها الأدمن"], vol: [10, "سجّل نفسه متطوعاً"], help: [20, "ساعد في حاجة وأكدها الأدمن"], care: [2, "اطمأن على أحد الكبار"] };
     let fund = cleanFund(loadJson(FUND_KEY));
     let fundMode = "view";
     function cleanFund(f) {
@@ -2406,7 +2567,7 @@
       f = f && typeof f === "object" ? f : {};
       const arr = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object" && okId(x.id)) : [];
       return {
-        perksOff: Boolean(f.perksOff), grants: (Array.isArray(f.grants) ? f.grants : []).filter(okId), frames: (Array.isArray(f.frames) ? f.frames : []).filter(okId),
+        perksOff: Boolean(f.perksOff), grants: (Array.isArray(f.grants) ? f.grants : []).filter(okId), grants1: (Array.isArray(f.grants1) ? f.grants1 : []).filter(okId), openAll: [1, 2].includes(Number(f.openAll)) ? Number(f.openAll) : 0, moneyOn: Number(f.moneyOn) || 0, pts: (Array.isArray(f.pts) ? f.pts : []).filter(x => x && typeof x === "object" && typeof x.id === "string" && Object.hasOwn(PTS, x.k) && Number(x.date) > Date.now() - 400 * 864e5).map(x => ({ id: x.id.replace(/[^\w-]/g, "").slice(0, 200), by: String(x.by || ""), k: x.k, date: Number(x.date) })), goldUntil: Object.fromEntries(Object.entries(f.goldUntil && typeof f.goldUntil === "object" && !Array.isArray(f.goldUntil) ? f.goldUntil : {}).filter(([k, x]) => Number(x) > 0).map(([k, x]) => [k, Number(x)])), terms: Object.fromEntries(Object.entries(f.terms && typeof f.terms === "object" && !Array.isArray(f.terms) ? f.terms : {}).filter(([k, x]) => x && typeof x === "object" && Number(x.v)).map(([k, x]) => [k, { v: Number(x.v), at: Number(x.at) || 0 }])), frames: (Array.isArray(f.frames) ? f.frames : []).filter(okId),
         cost: Number(f.cost) > 0 ? Number(f.cost) : 0,
         pledges: arr(f.pledges).filter(x => Number(x.amount) > 0).map(x => ({ id: x.id, by: str(x.by), name: str(x.name), amount: Number(x.amount), purpose: x.purpose === "family" ? "family" : "app", day: Math.min(28, Math.max(1, Math.round(Number(x.day)) || 1)), done: Object.fromEntries(Object.entries(x.done && typeof x.done === "object" ? x.done : {}).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && (v === "paid" || v === "skip")).sort().slice(-24)) })),
         volunteers: arr(f.volunteers).map(x => ({ id: x.id, by: str(x.by), name: str(x.name), phone: str(x.phone), city: str(x.city), note: str(x.note), cats: (Array.isArray(x.cats) ? x.cats : []).filter(c => Object.hasOwn(AID, c)) })),
@@ -2440,6 +2601,7 @@
     let fundArg = null;
     function openFund(mode = "view", arg = null) {
       if (cloudMember && !fund.view) return toast("لم يجهز الأدمن الصندوق بعد");
+      if (["give", "pledge"].includes(mode) && !moneyOpen()) return toast("المساهمات المالية متوقفة حالياً");
       if (currentRole !== "admin" && ["in", "out", "setup", "publish"].includes(mode)) return;
       fundMode = mode; fundArg = arg;
       if (["need", "offer", "respond", "publish"].includes(mode)) renderAidForm(); else if (["pledge", "volunteer"].includes(mode)) renderSupportForm(); else if (mode === "perks") renderPerks(); else renderFund();
@@ -2465,7 +2627,7 @@
       const amount = `<div class="field"><label for="fdAmount">المبلغ (${esc(fund.currency)})</label><input id="fdAmount" required inputmode="decimal" autocomplete="off" /></div>`;
       if (fundMode === "give") {
         const me = session && accs().find(a => a.id === session.id);
-        box.innerHTML = `${head("تسجيل مساهمة")}<p class="hint" style="margin-bottom:12px;">سجّلها بعد أن ترسل المبلغ. تُضاف إلى الرصيد عندما يؤكد الأدمن وصولها.</p>
+        box.innerHTML = `${head("تسجيل مساهمة")}<p class="hint" style="margin-bottom:12px;">سجّلها بعد أن ترسل المبلغ. تُضاف إلى الرصيد عندما يؤكد الأدمن وصولها. المساهمة اختيارية، واسترجاعها يكون بالاتفاق مع المستلم.</p>
           <form onsubmit="submitTx(event,'give')">${target ? `${amount}<input type="hidden" id="fdPurpose" value="family" /><input type="hidden" id="fdAid" value="${target.id}" /><p class="hint" style="margin-bottom:12px;">مخصصة لحالة: <b>${esc(target.sub)}</b></p>` : `<div class="row2">${amount}${purpose}</div>`}
           <div class="field"><label for="fdName">اسمك</label><input id="fdName" required value="${esc(me ? me.name : "")}" /></div>
           <div class="field"><label for="fdMethod">طريقة الدفع</label><select id="fdMethod">${fund.methods.map(m => `<option>${esc(m.name)}</option>`).join("")}</select></div>
@@ -2497,14 +2659,14 @@
         box.innerHTML = `${head("💚 صندوق العائلة")}
           ${fund.note ? `<div class="hero-note" style="margin:0 0 12px;">${esc(fund.note)}</div>` : ""}
           ${balancesHtml()}
-          ${pledgeHtml()}
+          ${moneyOpen() ? pledgeHtml() : ""}
           ${coverHtml()}
           ${perksLinkHtml()}
           ${aidListHtml()}
           ${volunteerHtml()}
           <h3 class="fund-h">المساهمة بمبلغ</h3>
-          ${fund.methods.map(m => `<div class="pay"><div><strong>${esc(m.name)}</strong><bdi dir="auto">${esc(m.value)}</bdi></div>${link(m.value) ? `<a class="btn" style="text-decoration:none;" href="${esc(m.value)}" target="_blank" rel="noopener noreferrer">فتح</a>` : `<button class="btn btn-soft" onclick="copyMethod('${m.id}')">نسخ</button>`}</div>`).join("") || `<p class="hint">لم تُضف طرق دفع بعد.</p>`}
-          ${fund.methods.length ? `<p class="hint" style="margin:4px 0 12px;">تأكد من اسم المستلم مع الأدمن قبل التحويل.</p><button class="btn btn-block" onclick="openFund('give')">أرسلت مساهمة</button>` : ""}
+          ${!moneyOpen() ? `<p class="hint">المساهمات المالية متوقفة حالياً. تستطيع المساعدة بالدواء أو التطوع أو الاطمئنان على الكبار.</p>` : fund.methods.map(m => `<div class="pay"><div><strong>${esc(m.name)}</strong><bdi dir="auto">${esc(m.value)}</bdi></div>${link(m.value) ? `<a class="btn" style="text-decoration:none;" href="${esc(m.value)}" target="_blank" rel="noopener noreferrer">فتح</a>` : `<button class="btn btn-soft" onclick="copyMethod('${m.id}')">نسخ</button>`}</div>`).join("") || `<p class="hint">لم تُضف طرق دفع بعد.</p>`}
+          ${moneyOpen() && fund.methods.length ? `<p class="hint" style="margin:4px 0 12px;">تأكد من اسم المستلم مع الأدمن قبل التحويل. المساهمة اختيارية، وتتم بينك وبين المستلم مباشرة. التطبيق يسجّلها فقط.</p><button class="btn btn-block" onclick="openFund('give')">أرسلت مساهمة</button>` : ""}
           ${adm ? `<button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="openFund('setup')">إعداد طرق الدفع</button>` : ""}
           ${mine.length && !adm ? `<h3 class="fund-h">بانتظار التأكيد</h3>${mine.map(t => txHtml(t)).join("")}` : ""}
           ${myThanksHtml()}
@@ -2621,7 +2783,7 @@
       box.innerHTML = `${head("متطوع في العائلة")}<p class="hint" style="margin-bottom:12px;">يرى بياناتك الأدمن وحده.</p>
         <form onsubmit="saveVolunteer(event)"><div class="checks">${Object.entries(AID).map(([k, v]) => `<label><input type="checkbox" name="vc" value="${k}" ${x.cats.includes(k) ? "checked" : ""} /> ${v[0]} ${v[1]}</label>`).join("")}</div>
         <div class="field"><label for="vNote">ماذا تستطيع أن تقدم؟</label><textarea id="vNote" rows="3" maxlength="300" placeholder="مثال: عندي سيارة، متفرغ يوم الجمعة">${esc(x.note || "")}</textarea></div>
-        <div class="row2"><div class="field"><label for="vName">اسمك</label><input id="vName" required value="${esc(x.name || self)}" /></div><div class="field"><label for="vPhone">هاتفك</label><input id="vPhone" required inputmode="tel" dir="ltr" style="text-align:right;" value="${esc(x.phone || (me ? me.phone : ""))}" /></div></div>
+        <div class="row2"><div class="field"><label for="vName">اسمك</label><input id="vName" required value="${esc(x.name || self)}" /></div></div><div class="field"><label for="vPhone">هاتفك مع رمز الدولة</label>${phoneBox("vPhone", x.phone || (me ? me.phone : ""), "required")}</div>
         <div class="field"><label for="vCity">المدينة</label><input id="vCity" value="${esc(x.city || "")}" /></div>
         <div class="row2"><button class="btn">حفظ</button>${back}</div>${x.id ? `<button type="button" class="btn btn-danger btn-block" style="margin-top:8px;" onclick="removeVolunteer('${x.id}')">إلغاء تسجيلي</button>` : ""}</form>`;
     }
@@ -2636,9 +2798,8 @@
     }
     function saveVolunteer(e) {
       e.preventDefault();
-      const cats = [...document.querySelectorAll("#fundBody input[name=vc]:checked")].map(x => x.value), v = id => document.getElementById(id).value.trim(), phone = normPhone(v("vPhone"));
+      const cats = [...document.querySelectorAll("#fundBody input[name=vc]:checked")].map(x => x.value), v = id => document.getElementById(id).value.trim(), phone = readPhone("vPhone"); if (!phone) return;
       if (!cats.length) return toast("اختر نوعاً واحداً على الأقل");
-      if (phone.replace("+", "").length < 7) return toast("رقم الهاتف غير مكتمل");
       const old = fund.volunteers.find(x => x.by === myId()), x = old || { id: newId("V"), by: myId() };
       Object.assign(x, { cats, name: v("vName"), phone, city: v("vCity"), note: v("vNote") }); if (!old) fund.volunteers.push(x);
       saveFund(); afterFund("جزاك الله خيراً، تم تسجيلك");
@@ -2685,13 +2846,13 @@
         ${box(`المساهمون شهرياً (${fund.pledges.length})`, fund.pledges.length ? `<p>المتوقع كل شهر: ${money(mon("app"))} للتطبيق، و${money(mon("family"))} للعائلة.</p>${fund.pledges.map(x => `<div class="tx"><div><strong>${esc(x.name)}</strong><small>يوم ${x.day} • ${PURPOSE[x.purpose]} • ${x.done[m] === "paid" ? "سجل هذا الشهر" : x.done[m] === "skip" ? "ليس هذا الشهر" : "لم يحن أو لم يسجل"}</small></div><span class="in">${money(x.amount)}</span></div>`).join("")}<p class="hint" style="margin-top:8px;">لك وحدك. الأفضل ألا تُذكّر أحداً أمام الآخرين.</p>` : `<p>لا أحد بعد. يظهر الخيار للأعضاء بعد إضافة طريقة دفع.</p>`)}
         ${box(`المتطوعون (${fund.volunteers.length})`, fund.volunteers.map(v => `<div class="tx"><div><strong>${esc(v.name)}</strong><small>${v.cats.map(k => AID[k][1]).join("، ")}${v.city ? ` • ${esc(v.city)}` : ""}</small>${v.note ? `<div>${esc(v.note)}</div>` : ""}${tel(v.phone)}</div><button class="btn btn-danger" style="padding:4px 9px;min-height:34px;" aria-label="حذف" onclick="removeVolunteer('${v.id}')">✕</button></div>`).join("") || `<p>لا أحد بعد.</p>`)}
         ${box(`الاطمئنان على الكبار (${c.length})`, `<p>من بلغ 70 عاماً يضاف تلقائياً، ويقترح التطبيق على العائلة التواصل معه كل ${CARE_DAYS} أيام.</p>${c.map(x => careRow(x, true)).join("")}<input type="hidden" id="careId" /><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="openPicker('careId', null, 'من نطمئن عليه؟')">+ إضافة شخص</button>`)}
-        ${box("مزايا الداعمين", perksAdminHtml())}</div>`;
+        ${box("مزايا الداعمين", perksAdminHtml()).replace("<details", '<details id="perksBox"')}</div>`;
     }
 
     /* ===== مزايا الداعمين =====
        إضافات جمالية ومحتوى فقط. لا تمنح صلاحيات، ولا تكشف بيانات، ولا تقدم أحداً في طلبات المساعدة. */
     const LOOKS = { "": ["الأصلي", "#0f3d3e", 0], blue: ["أزرق", "#143a72", 1], wine: ["عنابي", "#6b1a30", 1], violet: ["بنفسجي", "#472370", 1], gold: ["ذهبي", "#8a6417", 2] };
-    const LOOK_KEY = "juzoor_look_v39", LEVEL = ["", "داعم", "الداعم الأكبر"];
+    const LOOK_KEY = "juzoor_look_v39", LEVEL = ["", "عضو داعم", "عضو ذهبي"];
     let looks = loadJson(LOOK_KEY) || {};
     // مجموع كل حساب في آخر 12 شهراً، من المبالغ التي أكدها الأدمن فقط
     function donorTotals() {
@@ -2708,16 +2869,54 @@
     function levelOf(accId) {
       if (cloudMember) return fund.perksOff ? 0 : fund.view?.level || 0;
       if (fund.perksOff) return 0;
-      const list = donorTotals(), top = list.length && list[0][0] === accId;
-      return top || fund.grants.includes(accId) ? 2 : list.some(x => x[0] === accId) ? 1 : 0;
+      return Math.max(ownLevel(accId), fund.openAll);
     }
+    // ما يستحقه العضو نفسه: تلقائياً من مساهماته، أو يدوياً من الأدمن. openAll يفتحها للجميع
+    /* نقاط العطاء: تُحسب في هاتف الأدمن فقط، من أشياء وافق عليها. 100 نقطة خلال سنة = ذهبي لمدة سنة */
+    const PT_LOW = 30, PT_GOLD = 100, YEAR = 365 * 864e5, CARE_CAP = 5;
+    function givePts(uid, kind, ref) {
+      if (cloudMember || !cloudOn || !PTS[kind] || !cloudAdmin.members.some(m => m.user_id === uid && m.role !== "admin")) return;
+      const id = `${kind}_${ref}_${uid}`.replace(/[^\w-]/g, "").slice(0, 200); if (fund.pts.some(x => x.id === id)) return;
+      fund.pts.unshift({ id, by: uid, k: kind, date: Date.now() }); checkGold(uid); saveFund();
+    }
+    // التطوع يُحسب ما دام قائماً، فلا يُجمع بالتسجيل والإلغاء
+    function ptsOf(uid) { const since = Date.now() - YEAR; return fund.pts.reduce((n, x) => n + (x.by === uid && x.date > since ? PTS[x.k][0] : 0), 0) + (fund.volunteers.some(v => v.by === uid) ? PTS.vol[0] : 0); }
+    function checkGold(uid) { if (ptsOf(uid) >= PT_GOLD && !((fund.goldUntil[uid] || 0) > Date.now())) fund.goldUntil[uid] = Date.now() + YEAR; }
+    function ptsLevel(uid) { return (fund.goldUntil[uid] || 0) > Date.now() ? 2 : ptsOf(uid) >= PT_LOW ? 1 : 0; }
+    function ptsForRequest(r) {
+      if (!r || !r.by) return; const k = Object.keys(r.data);
+      if (!r.patch) givePts(r.by, "add", r.id); else if (k.some(x => x !== "photo")) givePts(r.by, "edit", r.id);
+      if (r.data.photo) givePts(r.by, "photo", r.id);
+    }
+    function ackEdit(person) {
+      const e = (cloudAdmin.edits || []).find(x => x.person === person); if (!e) return; const ref = person + "_" + new Date(e.at).getTime();
+      if (!e.old) givePts(e.member, "add", person); else if (e.keys.some(k => k !== "photo")) givePts(e.member, "edit", ref);
+      if (e.old ? e.keys.includes("photo") && people[person].photo : people[person] && people[person].photo) givePts(e.member, "photo", ref);
+      cloudDo(() => rpc("ack_edits", { ids: [person] }), "تم");
+    }
+    function helpDone(aid, rid) { const r = fund.aids.find(a => a.id === aid)?.resp.find(x => x.id === rid); if (currentRole !== "admin" || !r || !confirm(`تأكيد أن «${r.name}» ساعد فعلاً؟ يحصل على ${PTS.help[0]} نقطة.`)) return; r.seen = true; givePts(r.by, "help", rid); saveAid("تم التأكيد. شكراً له"); }
+    function dropPts(id) { const x = fund.pts.find(y => y.id === id); if (currentRole !== "admin" || !x || !confirm("حذف هذه النقاط؟")) return; fund.pts = fund.pts.filter(y => y !== x); if (ptsOf(x.by) < PT_GOLD) delete fund.goldUntil[x.by]; saveFund(); renderAdminKeep(); }
+    function ptsHowHtml() { return `<div style="line-height:1.9;">${Object.entries(PTS).map(([k, x]) => `<div class="ans"><span>${{ add: "اقتراح فرد جديد", photo: "إضافة صورة", edit: "تصحيح معلومة", vol: "التسجيل متطوعاً", help: "مساعدة أكدها الأدمن", care: "الاطمئنان على أحد الكبار (مرة في الأسبوع لكل شخص)" }[k]}</span><b>${x[0]}</b></div>`).join("")}</div><p class="hint">الاقتراحات والصور تُحسب بعد موافقة الأدمن.</p>`; }
+    function ptsMineHtml() {
+      if (!cloudMember || !fund.view) return "";
+      const n = Number(fund.view.pts) || 0, u = Number(fund.view.goldUntil) || 0, gold = u > Date.now(), next = n < PT_LOW ? PT_LOW : PT_GOLD;
+      return `<div class="perk"><h3>⭐ نقاطك: ${n}</h3>${gold ? `أنت عضو ذهبي حتى ${new Date(u).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" })}. شكراً لك!` : `<div class="aid-prog"><i style="width:${Math.min(100, n / next * 100)}%"></i></div>${n >= PT_GOLD ? "" : `باقٍ ${next - n} نقطة لتصبح ${next === PT_LOW ? "عضواً داعماً" : "عضواً ذهبياً لمدة سنة"}.`}`}<details style="margin-top:6px;"><summary style="cursor:pointer;font-weight:700;min-height:38px;display:flex;align-items:center;">كيف أجمع النقاط؟</summary>${ptsHowHtml()}</details></div>`;
+    }
+    // تهنئة عند الوصول إلى مستوى جديد
+    function levelCheer() {
+      const k = "juzoor_lvl_v60_" + session.id, now = ownLevel(session.id); let old = null; try { old = localStorage.getItem(k); localStorage.setItem(k, now); } catch { return; }
+      if (old !== null && now > Number(old)) setTimeout(() => toast(now === 2 ? "🎉 مبارك! أصبحت عضواً ذهبياً" : "🎉 مبارك! أصبحت عضواً داعماً"), 1200);
+    }
+    function moneyLevel(accId) { const list = donorTotals(); return list.length && list[0][0] === accId ? 2 : list.some(x => x[0] === accId) ? 1 : 0; }
+    function autoLevel(accId) { return Math.max(moneyLevel(accId), ptsLevel(accId)); }
+    function ownLevel(accId) { return cloudMember ? Number(fund.view?.own) || 0 : Math.max(autoLevel(accId), fund.grants.includes(accId) ? 2 : fund.grants1.includes(accId) ? 1 : 0); }
     function myLevel() { return !session || session.role === "admin" ? (currentRole === "admin" ? 2 : 0) : levelOf(session.id); }
     function applyLook() {
       const want = looks[myId()] || "", ok = Object.hasOwn(LOOKS, want) && LOOKS[want][2] <= myLevel();
       document.documentElement.dataset.look = ok && !document.body.classList.contains("locked") ? want : "";
     }
     function setLook(k) {
-      if (!Object.hasOwn(LOOKS, k) || LOOKS[k][2] > myLevel()) return toast(k === "gold" ? "هذا اللون للداعم الأكبر" : "هذا اللون للداعمين");
+      if (!Object.hasOwn(LOOKS, k) || LOOKS[k][2] > myLevel()) return toast(k === "gold" ? "هذا اللون للعضو الذهبي" : "هذا اللون للداعمين");
       looks[myId()] = k; try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch {}
       applyLook(); renderPerks();
     }
@@ -2734,18 +2933,19 @@
     function perksLinkHtml() {
       if (fund.perksOff) return "";
       const l = myLevel();
-      return `<div class="sup"><b>⭐ مزايا الداعمين</b><br/>${currentRole === "admin" ? "أنت ترى كل المزايا للتجربة." : l ? `أنت ${LEVEL[l]}. شكراً لك!` : "ألوان وإضافات جميلة تُفتح لمن يدعم التطبيق."}<button class="btn btn-soft btn-block" onclick="openFund('perks')">عرض المزايا</button></div>`;
+      return `<div class="sup"><b>⭐ مزايا الداعمين</b><br/>${currentRole === "admin" ? "أنت ترى كل المزايا للتجربة." : session && ownLevel(session.id) ? `أنت ${LEVEL[ownLevel(session.id)]}. شكراً لك!` : l ? "فتح الأدمن هذه المزايا لك هدية من العائلة." : cloudMember && fund.view ? `نقاطك ${Number(fund.view.pts) || 0} من ${PT_GOLD}. ساعد في بناء الشجرة لتفتحها.` : "ألوان وإضافات جميلة تُفتح لمن يساعد العائلة."}<button class="btn btn-soft btn-block" onclick="openFund('perks')">عرض المزايا</button></div>`;
     }
     function renderPerks() {
       const l = myLevel(), box = document.getElementById("fundBody"), adm = currentRole === "admin", cur = looks[myId()] || "";
-      const perk = (min, title, text, btn = "") => `<div class="perk ${l < min ? "off" : ""}"><h3>${l < min ? "🔒 " : ""}${title}</h3>${text}${l < min ? `<br/><small>${min === 2 ? "تُفتح للداعم الأكبر" : "تُفتح لكل داعم"}</small>` : btn}</div>`;
+      const perk = (min, title, text, btn = "") => `<div class="perk ${l < min ? "off" : ""}"><h3>${l < min ? "🔒 " : ""}${title}</h3>${text}${l < min ? `<br/><small>${min === 2 ? "تُفتح للعضو الذهبي" : "تُفتح لكل داعم"}</small>` : btn}</div>`;
       const framed = session && fund.frames.includes(session.id);
       box.innerHTML = `<div class="sheet-head"><h2 style="font-size:17px;">⭐ مزايا الداعمين</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('fundModal')">✕</button></div>
-        <p class="hint" style="margin-bottom:12px;">الداعم: من وصلت له مساهمة خلال 12 شهراً. الداعم الأكبر: صاحب أعلى مجموع في المدة نفسها.</p>
+        <p class="hint" style="margin-bottom:12px;">تُفتح بالعطاء للعائلة، لا بالمال: 30 نقطة لعضو داعم، و100 نقطة لعضو ذهبي لمدة سنة. وقد يمنحها الأدمن لمن يريد تكريمه.</p>${ptsMineHtml()}
         <div class="perk"><h3>لون التطبيق</h3><div class="looks">${Object.entries(LOOKS).map(([k, v]) => `<button class="${k === cur ? "on" : ""}" onclick="setLook('${k}')"><i style="background:${v[1]};">${v[2] > l ? "🔒" : k === cur ? "✓" : ""}</i>${v[0]}</button>`).join("")}</div></div>
-        <div class="perk ${canSave() ? "" : "off"}"><h3>${canSave() ? "" : "🔒 "}حفظ الشجرة وطباعتها</h3>تختفي العلامة المكتوبة باسمك، وتستطيع طباعة الشجرة أو حفظها PDF.${canSave() ? "" : `<br/><small>تُفتح للمشترك الشهري بعد تأكيد وصول مساهمته، وللداعم الأكبر</small>`}</div>
+        <div class="perk ${canSave() ? "" : "off"}"><h3>${canSave() ? "" : "🔒 "}حفظ الشجرة وطباعتها</h3>تختفي العلامة المكتوبة باسمك، وتستطيع طباعة الشجرة أو حفظها PDF.${canSave() ? "" : `<br/><small>تُفتح للعضو الذهبي</small>`}</div>
         ${perk(1, "شهادة شكر", "صورة باسمك تحفظها أو تشاركها، دون ذكر المبلغ.", `<button class="btn btn-soft btn-block" onclick="makeCertificate()">إنشاء الشهادة</button>`)}
         ${perk(2, "إطار ذهبي في الشجرة", "يظهر حول بطاقتك لكل العائلة، وتخفيه متى شئت.", adm ? `<br/><small>يفعّله العضو من حسابه.</small>` : `<button class="btn btn-soft btn-block" onclick="toggleFrame()">${framed ? "إخفاء الإطار" : "إظهار الإطار"}</button>`)}
+        ${cloudOn ? perk(2, "محفظة المستندات", "صوّر هويتك وجوازك وإقامتك ورخصتك وتأمينك، وتبقى مقفلة في هاتفك وحدك.", `<button class="btn btn-soft btn-block" onclick="closeModal('fundModal');openDocs()">فتح مستنداتي</button>`) : ""}
         ${perk(2, "كتاب العائلة", "عرض الكتاب وتنزيله بعنوان تختاره، دون هواتف أو ميلاد الصغار.", `<div class="field" style="margin:8px 0 0;"><input id="pkTitle" placeholder="كتاب عائلة ..." aria-label="عنوان الكتاب" /></div><button class="btn btn-soft btn-block" onclick="openPerkBook()">عرض الكتاب</button>`)}
         ${perk(2, "رسالة للعائلة", "تهنئة أو كلمة تظهر في شريط الأخبار بعد موافقة الأدمن.", `<div class="field" style="margin:8px 0 0;"><input id="pkMsg" maxlength="140" placeholder="اكتب رسالتك" aria-label="رسالتك" /></div><button class="btn btn-soft btn-block" onclick="sendPerkMessage()">إرسال للموافقة</button>`)}
         <p class="hint">الشجرة والقرابة وطلب المساعدة مفتوحة للجميع دائماً، ولا يؤثر الدعم في أولوية المساعدة.</p>
@@ -2755,7 +2955,7 @@
       if (myLevel() < 2) return;
       showBook(document.getElementById("pkTitle").value.trim() || "كتاب العائلة", true); closeModal("fundModal");
     }
-    const PERK_MSG = "رسالة من الداعم الأكبر";
+    const PERK_MSG = "رسالة من عضو ذهبي";
     function sendPerkMessage() {
       const text = document.getElementById("pkMsg").value.trim(); if (myLevel() < 2 || !text) return toast("اكتب رسالتك أولاً");
       const acc = session && accs().find(a => a.id === session.id), now = new Date();
@@ -2769,7 +2969,7 @@
     }
     async function makeCertificate() {
       if (myLevel() < 1) return;
-      const acc = session && accs().find(a => a.id === session.id), name = acc ? acc.name : meId() ? people[meId()].name : "داعم العائلة", top = acc && levelOf(acc.id) === 2;
+      const acc = session && accs().find(a => a.id === session.id), name = acc ? acc.name : meId() ? people[meId()].name : "داعم العائلة", top = acc && ownLevel(acc.id) === 2;
       try { await document.fonts.load('800 60px Cairo', 'شكر'); } catch {}
       const c = document.createElement("canvas"); c.width = 1200; c.height = 850;
       const x = c.getContext("2d"), t = (txt, y, size, color, w = 800) => { x.fillStyle = color; x.font = `${w} ${size}px Cairo, sans-serif`; x.fillText(txt, 600, y, 1000); };
@@ -2777,7 +2977,7 @@
       x.strokeStyle = "#0f3d3e"; x.lineWidth = 10; x.strokeRect(34, 34, 1132, 782); x.strokeStyle = "#d9a420"; x.lineWidth = 4; x.strokeRect(54, 54, 1092, 742);
       x.textAlign = "center"; x.direction = "rtl";
       t("شهادة شكر", 210, 82, "#0f3d3e"); t("نشكر من القلب", 315, 36, "#475569", 600); t(name, 425, 74, "#b45309");
-      t(top ? "الداعم الأكبر لشجرة العائلة" : "على دعمه لشجرة العائلة".replace("دعمه", acc && people[acc.personId]?.gender === "F" ? "دعمها" : "دعمه"), 520, 40, "#1b2430", 700);
+      t(top ? "عضو ذهبي في شجرة العائلة" : "على دعمه لشجرة العائلة".replace("دعمه", acc && people[acc.personId]?.gender === "F" ? "دعمها" : "دعمه"), 520, 40, "#1b2430", 700);
       t("بفضل أمثالكم تبقى العائلة قريبة وذكرياتها محفوظة", 600, 32, "#475569", 600); t(new Date().toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" }), 715, 28, "#475569", 600);
       c.toBlob(async b => {
         if (!b) return toast("تعذر إنشاء الشهادة");
@@ -2787,12 +2987,26 @@
       }, "image/png");
     }
     function togglePerks() { if (currentRole !== "admin") return; fund.perksOff = !fund.perksOff; saveFund(); applyLook(); renderAdmin(); toast(fund.perksOff ? "أُوقفت المزايا" : "فُعّلت المزايا"); }
-    function toggleGrant(id) { if (currentRole !== "admin" || !accs().some(a => a.id === id)) return; fund.grants = fund.grants.includes(id) ? fund.grants.filter(x => x !== id) : [...fund.grants, id]; saveFund(); renderAdmin(); }
+    function setGrant(id, v) {
+      if (currentRole !== "admin" || !accs().some(a => a.id === id)) return;
+      fund.grants = fund.grants.filter(x => x !== id); fund.grants1 = fund.grants1.filter(x => x !== id);
+      if (v === "2") fund.grants.push(id); if (v === "1") fund.grants1.push(id);
+      saveFund(); renderAdminKeep(); toast(v === "2" ? "فُتحت له كل المزايا" : v === "1" ? "فُتحت له مزايا الداعم" : "تعود مزاياه حسب نقاطه");
+    }
+    function setOpenAll(v) {
+      const n = Number(v) || 0; if (currentRole !== "admin") return;
+      if (n === 2 && !confirm("فتح كل المزايا لجميع الأعضاء؟\n\nيشمل ذلك حفظ الشجرة وطباعتها، وتختفي العلامة المكتوبة بأسمائهم فوق الشاشة.")) return renderAdminKeep();
+      fund.openAll = n; saveFund(); renderAdminKeep(); toast(n ? "فُتحت المزايا لجميع الأعضاء" : "عادت المزايا حسب النقاط");
+    }
+    function renderAdminKeep() { renderAdmin(); const d = document.getElementById("perksBox"); if (d) d.open = true; }
     function perksAdminHtml() {
-      const list = donorTotals(), nm = id => esc(accs().find(a => a.id === id)?.name || ""), act = accs().filter(a => a.status === "active");
-      return `<p>${list.length ? `الداعم الأكبر الآن: <b>${nm(list[0][0])}</b> (${money(list[0][1])} في 12 شهراً). تراه أنت وحده.` : "لا يوجد داعم بحساب مسجل بعد."}</p>
-        ${act.length ? `<p>امنح المزايا كاملة لمن تريد تكريمه بغير المال:</p>${act.map(a => `<div class="tx"><div><strong>${esc(a.name)}</strong></div><button class="btn ${fund.grants.includes(a.id) ? "btn-success" : "btn-soft"}" style="min-height:36px;padding:4px 12px;" onclick="toggleGrant('${a.id}')">${fund.grants.includes(a.id) ? "✓ ممنوحة" : "منح"}</button></div>`).join("")}` : ""}
-        <button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="togglePerks()">${fund.perksOff ? "تفعيل المزايا" : "إيقاف المزايا"}</button>`;
+      const list = donorTotals(), nm = id => esc(accs().find(a => a.id === id)?.name || ""), act = accs().filter(a => a.status === "active"), T = ["عضو عادي", "عضو داعم", "عضو ذهبي"], o = (v, cur, t) => `<option value="${v}" ${v === cur ? "selected" : ""}>${t}</option>`;
+      return `<p>${PT_LOW} نقطة: عضو داعم. ${PT_GOLD} نقطة: عضو ذهبي لمدة سنة.${list.length ? ` صاحب أعلى مساهمة مالية: <b>${nm(list[0][0])}</b> (${money(list[0][1])})، ويأخذ الذهبية أيضاً.` : ""}</p><details><summary style="cursor:pointer;font-weight:700;font-size:13.5px;min-height:38px;display:flex;align-items:center;">كيف تُجمع النقاط؟</summary>${ptsHowHtml()}</details>
+        ${fund.perksOff ? `<div class="warn">المزايا متوقفة الآن للجميع.</div>` : ""}
+        <div class="field"><label for="opAll">لجميع الأعضاء</label><select id="opAll" onchange="setOpenAll(this.value)">${o(0, fund.openAll, "تلقائي: كل عضو حسب نقاطه")}${o(1, fund.openAll, "افتح مزايا الداعم للجميع")}${o(2, fund.openAll, "افتح كل المزايا الذهبية للجميع")}</select></div>
+        ${act.length ? `<p style="margin-bottom:4px;"><b>لكل عضو وحده:</b></p>${act.map(a => { const g = fund.grants.includes(a.id) ? 2 : fund.grants1.includes(a.id) ? 1 : 0; return `<div class="tx" style="flex-wrap:wrap;gap:6px;"><div style="flex:1 0 100%;"><strong>${esc(a.name)}</strong><br/><small style="color:var(--muted);">${ptsOf(a.id)} نقطة · ${T[autoLevel(a.id)]}${(fund.goldUntil[a.id] || 0) > Date.now() ? ` حتى ${new Date(fund.goldUntil[a.id]).toLocaleDateString("ar-EG", { day: "numeric", month: "long", year: "numeric" })}` : ""}</small>${fund.pts.some(x => x.by === a.id) ? `<details><summary style="cursor:pointer;font-size:13px;min-height:34px;display:flex;align-items:center;">آخر النقاط: ${esc(a.name)}</summary>${fund.pts.filter(x => x.by === a.id).slice(0, 15).map(x => `<div class="ans"><span>+${PTS[x.k][0]} ${PTS[x.k][1]}</span><button class="btn btn-danger" style="min-height:32px;padding:2px 10px;" aria-label="حذف" onclick="dropPts('${x.id}')">✕</button></div>`).join("")}</details>` : ""}</div><div class="field" style="flex:1 0 100%;margin:0;"><select aria-label="مزايا ${esc(a.name)}" onchange="setGrant('${a.id}',this.value)">${o(0, g, "تلقائي حسب نقاطه")}${o(1, g, "افتح له مزايا الداعم")}${o(2, g, "افتح له كل المزايا الذهبية")}</select></div></div>`; }).join("")}` : `<p>يظهر الأعضاء هنا بعد قبولهم.</p>`}
+        <p class="hint" style="margin-top:8px;">تُحسب النقاط وحدها عندما توافق على الاقتراحات والصور، أو تضغط «ساعد فعلاً».</p>
+        <button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="togglePerks()">${fund.perksOff ? "تفعيل المزايا" : "إيقاف المزايا كلها"}</button>`;
     }
 
     /* ===== طلبات المساعدة وعروضها =====
@@ -2824,7 +3038,7 @@
       const box = document.getElementById("fundBody"), a = fund.aids.find(x => x.id === fundArg), me = session && accs().find(x => x.id === session.id);
       const head = t => `<div class="sheet-head"><h2 style="font-size:17px;">${t}</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('fundModal')">✕</button></div>`;
       const back = `<button type="button" class="btn btn-soft" onclick="openFund()">رجوع</button>`;
-      const who = `<div class="row2"><div class="field"><label for="adContact">اسمك</label><input id="adContact" required value="${esc(me ? me.name : "")}" /></div><div class="field"><label for="adPhone">هاتفك</label><input id="adPhone" required inputmode="tel" dir="ltr" style="text-align:right;" value="${esc(me ? me.phone : "")}" /></div></div>`;
+      const who = `<div class="row2"><div class="field"><label for="adContact">اسمك</label><input id="adContact" required value="${esc(me ? me.name : "")}" /></div></div><div class="field"><label for="adPhone">هاتفك مع رمز الدولة</label>${phoneBox("adPhone", me ? me.phone : "", "required")}</div>`;
       if (fundMode === "respond") {
         if (!a) return openFund();
         box.innerHTML = `${head(a.kind === "need" ? "أستطيع المساعدة" : "أحتاج هذا")}<div class="aid">${aidHead(a)}${a.pub ? esc(a.pub) : ""}${aidMed(a)}</div>
@@ -2854,6 +3068,7 @@
           <div class="field"><label for="adDetail">${need ? "اشرح الحاجة باختصار" : "تفاصيل ما تقدمه"}</label><textarea id="adDetail" rows="3" ${need ? "required" : ""}></textarea></div>
           ${who}
           ${need ? `<label style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;min-height:42px;margin-bottom:8px;"><input type="checkbox" id="adUrgent" style="width:20px;height:20px;" /> الحاجة عاجلة</label>` : ""}
+          <p class="hint" style="margin-bottom:10px;">التطبيق وسيلة تواصل فقط، ولا يضمن وصول المساعدة أو جودتها.</p>
           <div class="row2"><button class="btn">إرسال إلى الأدمن</button>${back}</div>
         </form>`;
     }
@@ -2877,16 +3092,16 @@
       const sub = pickd === "غير ذلك" ? v("adOther") : pickd, drug = isDrug(pickd), expiry = drug && pickd !== "شراء دواء" && !need ? latinDigits(v("adExpiry")) : "";
       if (expiry && !/^\d{4}-\d{2}$/.test(expiry)) return toast("اكتب تاريخ الانتهاء هكذا: 2027-05");
       if (expiry && expiry < new Date().toISOString().slice(0, 7)) return toast("هذا الدواء منتهي الصلاحية، ولا يصلح للتقديم");
-      if (normPhone(v("adPhone")).replace("+", "").length < 7) return toast("رقم الهاتف غير مكتمل");
-      fund.aids.unshift({ id: newId("H"), kind: need ? "need" : "offer", cat: aidCat, sub, who: need ? v("adWho") : "", contact: v("adContact"), phone: normPhone(v("adPhone")), city: v("adCity"), detail: v("adDetail").slice(0, 1000), drug: drug ? v("adDrug") : "", expiry, urgent: Boolean(document.getElementById("adUrgent")?.checked), pub: "", goal: 0, by: myId(), status: "pending", date: Date.now(), resp: [] });
+      const adPh = readPhone("adPhone"); if (!adPh) return;
+      fund.aids.unshift({ id: newId("H"), kind: need ? "need" : "offer", cat: aidCat, sub, who: need ? v("adWho") : "", contact: v("adContact"), phone: adPh, city: v("adCity"), detail: v("adDetail").slice(0, 1000), drug: drug ? v("adDrug") : "", expiry, urgent: Boolean(document.getElementById("adUrgent")?.checked), pub: "", goal: 0, by: myId(), status: "pending", date: Date.now(), resp: [] });
       saveAid(need ? "وصل طلبك إلى الأدمن" : "جزاك الله خيراً، وصل عرضك إلى الأدمن");
     }
     function submitResponse(e) {
       e.preventDefault();
       const a = fund.aids.find(x => x.id === fundArg && x.status === "open"), v = id => document.getElementById(id).value.trim();
       if (!a) return openFund();
-      if (normPhone(v("adPhone")).replace("+", "").length < 7) return toast("رقم الهاتف غير مكتمل");
-      a.resp.push({ id: newId("R"), name: v("adContact"), phone: normPhone(v("adPhone")), note: v("adDetail").slice(0, 300), by: myId(), seen: false, date: Date.now() });
+      const adPh = readPhone("adPhone"); if (!adPh) return;
+      a.resp.push({ id: newId("R"), name: v("adContact"), phone: adPh, note: v("adDetail").slice(0, 300), by: myId(), seen: false, date: Date.now() });
       saveAid("شكراً لك، سيتواصل معك الأدمن");
     }
     function publishAid(e) {
@@ -2916,14 +3131,14 @@
           ${a.who ? `<div>لمن: <b>${esc(a.who)}</b></div>` : ""}<div>المرسل: ${esc(a.contact)} • ${tel(a.phone)}</div>${aidMed(a)}${aidExpired(a) ? `<div style="color:var(--danger);font-weight:700;">انتهت صلاحية الدواء، ولا يظهر للعائلة</div>` : ""}
           ${a.detail ? `<div>${esc(a.detail)}</div>` : ""}${aidGoal(a)}
           ${matchHtml(a)}
-          ${a.resp.map(r => `<div class="aid-resp"><b>${esc(r.name)}</b> • ${tel(r.phone)}${r.note ? `<div>${esc(r.note)}</div>` : ""}${r.seen ? `<small>تم التواصل</small>` : b("تم التواصل", `seenResp('${a.id}','${r.id}')`)}</div>`).join("")}
+          ${a.resp.map(r => `<div class="aid-resp"><b>${esc(r.name)}</b> • ${tel(r.phone)}${r.note ? `<div>${esc(r.note)}</div>` : ""}${r.seen ? `<small>تم التواصل</small>` : b("تم التواصل", `seenResp('${a.id}','${r.id}')`)}${cloudOn && r.by && r.by !== "admin" && !fund.pts.some(x => x.k === "help" && x.id.startsWith("help_" + r.id + "_")) ? b(`✓ ساعد فعلاً (+${PTS.help[0]})`, `helpDone('${a.id}','${r.id}')`) : ""}</div>`).join("")}
           <div class="row2">${b(a.status === "open" ? "تعديل النشر" : "نشر دون اسم", `openFund('publish','${a.id}')`, a.status === "pending" ? "btn-success" : "btn-soft")}${a.status === "private" ? "" : b("متابعة خاصة", `setAid('${a.id}','private','أصبحت متابعة خاصة ولا يراها الأعضاء')`)}${a.status === "pending" ? "" : b("✓ اكتملت", `setAid('${a.id}','done','الحمد لله، اكتملت المساعدة')`, "btn-success")}${b("حذف", `deleteAid('${a.id}')`, "btn-danger")}</div></div>`).join("") || `<p style="margin:0;">لا توجد طلبات أو عروض حالياً.</p>`}
         ${done.length ? `<details><summary style="cursor:pointer;font-weight:700;font-size:13.5px;min-height:40px;display:flex;align-items:center;">المكتملة (${done.length})</summary>${done.map(a => `<div class="tx"><div><strong>${esc(a.sub)}</strong><small>${esc(a.who || a.contact)}</small></div>${b("إعادة فتح", `setAid('${a.id}','private','أُعيد فتحها')`)}${b("حذف", `deleteAid('${a.id}')`, "btn-danger")}</div>`).join("")}</details>` : ""}</div>`;
     }
 
     function fundCardHtml() {
       const pend = fundPending(), done = fund.tx.filter(t => t.status === "ok");
-      return `<div class="card"><h2>💚 صندوق العائلة</h2>${balancesHtml()}
+      return `<div class="card"><h2>💚 صندوق العائلة</h2>${cloudOn ? fund.moneyOn ? `<p>المساهمات المالية مفعّلة. <button class="btn btn-soft" style="min-height:36px;padding:4px 12px;" onclick="moneySwitch()">إيقاف</button></p>` : `<div class="warn">المساهمات المالية متوقفة عند الأعضاء حتى تتأكد من القانون في بلدك.<button class="btn btn-soft btn-block" id="mnOpen" style="margin-top:8px;" onclick="moneySwitch()">تفعيل المساهمات المالية</button></div>` : ""}${balancesHtml()}
         ${pend.map(t => `<div class="req-card"><h3>مساهمة بانتظار التأكيد: ${money(t.amount)}</h3><p>${esc(t.name)} • ${PURPOSE[t.purpose]}${t.aid && fund.aids.find(a => a.id === t.aid) ? `: ${esc(fund.aids.find(a => a.id === t.aid).sub)}` : ""}<br/>${esc(t.note)}</p>
           <div class="row2"><button class="btn btn-success" onclick="confirmTx('${t.id}')">✓ وصل المبلغ</button><button class="btn btn-danger" onclick="deleteTx('${t.id}')">✕ لم يصل</button></div></div>`).join("")}
         <div class="row2"><button class="btn btn-soft" onclick="openFund('in')">+ مبلغ وصل</button><button class="btn btn-soft" onclick="openFund('out')">− مصروف</button></div>
@@ -3273,7 +3488,7 @@
       const q = quizHtml();
       box.innerHTML = `${head}
         ${me ? "" : `<div class="td"><h3>من أنت في الشجرة؟</h3>اختر اسمك ليظهر لك ماذا يقرب لك كل شخص.</div>`}
-        ${todayMemory()}${todaySupport()}${todayFact()}
+        ${cloudOn ? todayDocs() : ""}${todayMemory()}${todaySupport()}${todayFact()}
         ${q ? `<div class="td quiz" id="quizBox">${q}</div>` : ""}
         ${acc ? "" : `<div class="field"><label>أنا في الشجرة</label><input type="hidden" id="meId" /><button type="button" class="picker-btn" id="meIdBtn" onclick="openPicker('meId', null, 'من أنت في الشجرة؟')"></button></div>`}
         <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;min-height:40px;"><input type="checkbox" ${today.auto ? "checked" : ""} onchange="today.auto=this.checked;saveToday()" style="width:20px;height:20px;" /> افتحها أول مرة كل يوم</label>`;
@@ -4408,7 +4623,12 @@
     }
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
+    // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
     function renderAdmin() {
+      const box = document.getElementById("adminContainer"), key = d => (d.querySelector("summary") || {}).textContent, open = [...box.querySelectorAll("details[open]")].map(key);
+      renderAdminBody(); if (open.length) box.querySelectorAll("details").forEach(d => { if (open.includes(key(d))) d.open = true; });
+    }
+    function renderAdminBody() {
       const box = document.getElementById("adminContainer");
       if (isEditor()) { box.innerHTML = editorPanelHtml(); return; }
       if (currentRole !== "admin") {
@@ -4523,8 +4743,10 @@
             <button class="btn" onclick="exportJson()">حفظ نسخة احتياطية</button>
             <button class="btn btn-soft" onclick="document.getElementById('importFile').click()">استعادة نسخة</button>
           </div>
-          <input type="file" id="importFile" accept=".json,application/json" hidden onchange="importJson(this)" />
-          <button class="btn btn-soft btn-block" style="margin-bottom:8px;" onclick="exportGedcom()">تصدير GEDCOM</button>
+          <input type="file" id="importFile" hidden onchange="importJson(this)" />
+          <input type="file" id="gedFile" hidden onchange="importGedcom(this)" />
+          <div class="row2" style="margin-bottom:8px;"><button class="btn btn-soft" id="btnGed" onclick="document.getElementById('gedFile').click()">📥 استيراد من TNG</button><button class="btn btn-soft" onclick="exportGedcom()">تصدير GEDCOM</button></div>
+          <p class="hint" style="margin-bottom:10px;">للاستيراد: من TNG صدّر الشجرة بصيغة GEDCOM (ملف ينتهي بـ ged)، ثم اختره هنا. يُقرأ الملف في هاتفك فقط.</p>
           <div class="row2">
             <button class="btn btn-soft" onclick="printTree()">🖨️ طباعة / PDF</button>
             <button class="btn btn-danger" onclick="resetDemo()">البيانات التجريبية</button>
@@ -4560,7 +4782,7 @@
       recordAudit(r.editId ? "موافقة على تعديل" : "موافقة على إضافة", d.name, before);
       cloudSoon(); saveAll(); renderAll(); toast(msg); return id;
     }
-    function approveReq(i) { const r = requests[i]; if (applyRequest(r)) dropAsk(r.id); }
+    function approveReq(i) { const r = requests[i]; if (applyRequest(r)) { ptsForRequest(r); dropAsk(r.id); } }
     function rejectReq(i) { dropAsk(requests[i].id); requests.splice(i, 1); saveAll(); renderAll(); toast("تم رفض الطلب"); }
 
     /* ===== النماذج ===== */
@@ -4704,7 +4926,7 @@
       document.getElementById("fBirth").value = p.birth || "";
       document.getElementById("fDeath").value = p.death || "";
       document.getElementById("fPlace").value = p.place || "";
-      document.getElementById("fPhone").value = isReq ? "" : (p.phone || "");
+      const fPh0 = isReq ? "" : (p.phone || ""); document.getElementById("fPhoneBox").innerHTML = phoneBox("fPhone", fPh0); document.getElementById("fPhone").dataset.orig = fPh0; document.getElementById("fPhone").dataset.shown = document.getElementById("fPhone").value;
       document.getElementById("fPhone").placeholder = isReq && p.phone ? "مسجل لدى الأدمن" : cloudMember ? "يراه الأدمن فقط" : "مخفي عن الأعضاء";
       document.getElementById("fCemetery").value = p.cemetery || "";
       document.getElementById("fGraveNo").value = p.graveNo || "";
@@ -4748,13 +4970,15 @@
     function submitForm(e) {
       e.preventDefault();
       const editId = document.getElementById("fId").value || null;
+      // الأرقام القديمة أو المستوردة دون رمز لا تمنع حفظ بقية التعديلات
+      const fPhEl = document.getElementById("fPhone"), fPhoneVal = fPhEl.value === fPhEl.dataset.shown && fPhEl.dataset.orig && (!document.getElementById("fPhoneC").value || dialOf(fPhEl.dataset.orig)[0] === document.getElementById("fPhoneC").value) ? fPhEl.dataset.orig : readPhone("fPhone", toast, true); if (fPhoneVal === null) return;
       const data = {
         name: document.getElementById("fName").value.trim(),
         gender: document.getElementById("fGender").value,
         birth: document.getElementById("fBirth").value.trim(),
         death: document.getElementById("fDeath").value.trim(),
         place: document.getElementById("fPlace").value.trim(),
-        phone: document.getElementById("fPhone").value.trim(),
+        phone: fPhoneVal,
         cemetery: document.getElementById("fCemetery").value.trim(),
         graveNo: document.getElementById("fGraveNo").value.trim(),
         note: document.getElementById("fNote").value.trim(),
@@ -4906,7 +5130,7 @@
       if (displayMode === "tree") locateInTree(id); else focusPerson(id);
     }
 
-    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); if (id === "lockModal" && typeof vaultKey !== "undefined" && vaultKey) vaultLock(); }
     /* ===== قفل النسخة الاحتياطية: AES-256-GCM، والمفتاح مشتق من كلمة المرور ===== */
     const canLock = () => Boolean(window.crypto && crypto.subtle);
     function b64(u) { let t = ""; for (let i = 0; i < u.length; i += 32768) t += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(t); }
@@ -4957,7 +5181,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 55, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 60, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
@@ -4990,6 +5214,7 @@
       const file = inp.files[0]; inp.value = "";
       if (!file || currentRole !== "admin") return;
       let raw = null;
+      const head = await file.slice(0, 200).text().catch(() => ""); if (/^\W{0,4}0\s+HEAD/.test(head) || /\.ged$/i.test(file.name)) return readGedcom(file);
       try { raw = JSON.parse(await file.text()); } catch {}
       if (raw && raw.app === "juzoor-locked") {
         if (!canLock()) { alert("فتح النسخة المقفلة غير متاح بهذه الطريقة لفتح التطبيق. افتحه من رابط الويب."); return; }
@@ -5008,6 +5233,111 @@
       const name = lockedFile.name; lockedFile = null; closeModal("lockModal"); document.getElementById("lockBody").innerHTML = "";
       applyBackup(raw, name);
     }
+    /* ===== استيراد GEDCOM (من TNG وغيره) =====
+       يُقرأ الملف داخل الهاتف. من هو موجود في الشجرة نكمل نقصه ولا نكرره ولا نغيّر ما كُتب له */
+    let gedPlan = null;
+    function importGedcom(inp) { const f = inp.files[0]; inp.value = ""; if (f && currentRole === "admin") return readGedcom(f); }
+    function gedDecode(buf) {
+      const b = new Uint8Array(buf); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b); if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return new TextDecoder("windows-1256").decode(b); }
+    }
+    function gedDate(v) {
+      const M = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 }, z = n => String(n).padStart(2, "0"), hij = /HIJR/i.test(v);
+      const t = latinDigits(v).replace(/@#[^@]*@/g, "").replace(/\s+/g, " ").trim(); if (!t) return "";
+      const one = x => { const m = x.trim().match(/^(?:(\d{1,2}) )?(?:([A-Za-z]{3})[a-z]* )?(\d{3,4})$/); if (!m || (m[2] && !M[m[2].toUpperCase()]) || (m[1] && !m[2])) return x.trim(); return m[3] + (m[2] ? "-" + z(M[m[2].toUpperCase()]) : "") + (m[1] ? "-" + z(m[1]) : ""); };
+      if (hij) return t + " هـ";
+      const r = t.match(/^(?:BET|FROM) (.+?) (?:AND|TO) (.+)$/i); if (r) return `بين ${one(r[1])} و ${one(r[2])}`;
+      const q = t.match(/^(ABT|EST|CAL|BEF|AFT|INT|FROM|TO)\.? (.+)$/i); if (q) return `${{ BEF: "قبل", TO: "حتى", AFT: "بعد", FROM: "من" }[q[1].toUpperCase()] || "نحو"} ${one(q[2].replace(/\(.*\)/, ""))}`;
+      return one(t.replace(/^\((.*)\)$/, "$1"));
+    }
+    function gedParse(text) {
+      const recs = new Map(), root = { kids: [] }, st = [root]; let last = null;
+      for (const line of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
+        const m = line.match(/^\s*(\d+)\s+(?:@([^@]+)@\s+)?([A-Za-z0-9_]+)(?: ?(.*))?$/);
+        if (!m) { if (last && line.trim()) last.val += " " + line.trim(); continue; }
+        const lv = +m[1], n = { tag: m[3].toUpperCase(), val: m[4] || "", id: m[2] || "", kids: [] }, up = st[lv];
+        if (!up) continue;
+        if (n.tag === "CONT" || n.tag === "CONC") { up.val += (n.tag === "CONT" ? "\n" : "") + n.val; continue; }
+        up.kids.push(n); st.length = lv + 1; st.push(n); last = n; if (lv === 0 && n.id) recs.set(n.id, n);
+      }
+      return { recs, top: root.kids };
+    }
+    function gedPeople(text, surname) {
+      const { recs, top } = gedParse(text), kid = (n, t) => n.kids.find(x => x.tag === t), all = (n, t) => n.kids.filter(x => x.tag === t), val = (n, t) => { const x = n && kid(n, t); return x ? x.val.trim() : ""; }, ref = v => (v.match(/^@([^@]+)@/) || [])[1];
+      const out = {}, idOf = new Map(), st = { photos: 0, hidden: 0, noName: 0, noSex: 0 };
+      for (const r of top) if (r.tag === "INDI" && r.id) {
+        const nm = kid(r, "NAME"), raw = nm ? nm.val : "", sur = (val(nm, "SURN") || (raw.match(/\/([^\/]*)\//) || [])[1] || "").trim(), giv = (raw.replace(/\/[^\/]*\//, " ").replace(/\s+/g, " ").trim() || val(nm, "GIVN"));
+        let name = [giv, surname ? sur : ""].filter(Boolean).join(" ") || sur; if (/^(living|private)\b/i.test(name)) st.hidden++; if (!name) { name = "(بلا اسم)"; st.noName++; }
+        let id = "G" + r.id.replace(/[^\w-]/g, "_").slice(0, 40); while (out[id]) id += "_"; idOf.set(r.id, id);
+        const birt = kid(r, "BIRT") || kid(r, "CHR") || kid(r, "BAPM"), deat = kid(r, "DEAT"), buri = kid(r, "BURI"), sex = val(r, "SEX").toUpperCase();
+        const notes = all(r, "NOTE").map(x => { const k = ref(x.val); return k ? (recs.get(k) ? recs.get(k).val : "") : x.val; }).map(x => x.replace(/<[^>]+>/g, " ").trim()).filter(Boolean);
+        const srcs = [...new Set(all(r, "SOUR").map(x => { const k = ref(x.val); return k ? (recs.get(k) ? val(recs.get(k), "TITL") : "") : x.val.trim(); }).filter(Boolean))].slice(0, 3);
+        st.photos += all(r, "OBJE").length; if (sex !== "M" && sex !== "F") st.noSex++;
+        out[id] = { id, name: name.slice(0, 120), gender: sex === "F" ? "F" : "M", known: sex === "M" || sex === "F", birth: birt ? gedDate(val(birt, "DATE")) : "", death: deat || buri ? gedDate(val(deat, "DATE")) || "متوفى" : "", place: (birt && val(birt, "PLAC")) || val(kid(r, "RESI"), "PLAC") || "", phone: val(r, "PHON") || val(kid(r, "RESI"), "PHON"), cemetery: val(buri, "PLAC"), graveNo: "", note: notes.join("\n").slice(0, 2000), photo: "", nick: val(nm, "NICK") || val(r, "NICK"), source: srcs.join("، ").slice(0, 200), sure: "", father: null, mother: null, spouses: [], children: [], stories: [] };
+      }
+      let fams = 0;
+      for (const f of top) if (f.tag === "FAM") {
+        fams++; const h = idOf.get(ref(val(f, "HUSB"))) || null, w = idOf.get(ref(val(f, "WIFE"))) || null;
+        if (h && !out[h].known) out[h].gender = "M"; if (w && !out[w].known) out[w].gender = "F";
+        if (h && w && h !== w) { if (!out[h].spouses.includes(w)) out[h].spouses.push(w); if (!out[w].spouses.includes(h)) out[w].spouses.push(h); }
+        for (const c of all(f, "CHIL")) { const k = idOf.get(ref(c.val)); if (!k || k === h || k === w) continue; if (h && !out[k].father) out[k].father = h; if (w && !out[k].mother) out[k].mother = w; [h, w].forEach(x => { if (x && !out[x].children.includes(k)) out[x].children.push(k); }); }
+      }
+      Object.values(out).forEach(p => delete p.known);
+      return { people: out, fams, ...st };
+    }
+    // من يطابق شخصاً موجوداً؟ نشترط الاسم مع دليل آخر (الأب أو سنة الميلاد)، ثم ننتقل منه إلى أهله
+    function gedMatch(inc) {
+      const map = new Map(), used = new Set(), q = [], pair = (a, b) => { if (map.has(a) || used.has(b)) return; map.set(a, b); used.add(b); q.push([a, b]); };
+      const L = Object.values(inc), E = Object.values(people), yr = p => extractYear(p.birth);
+      L.forEach(p => { const e = people[p.id]; if (e && sameName(p.name, e.name)) pair(p.id, e.id); });
+      for (const e of E) {
+        if (used.has(e.id)) continue;
+        const c = L.filter(p => !map.has(p.id) && p.gender === e.gender && sameName(p.name, e.name)), ok = c.filter(p => { const y = yr(p) !== 9999 && yr(e) !== 9999; if (y && Math.abs(yr(p) - yr(e)) > 2) return false; const f = inc[p.father], g = people[e.father]; if (f && g) return sameName(f.name, g.name); return y && yr(p) === yr(e); });
+        if (ok.length === 1) pair(ok[0].id, e.id);
+      }
+      while (q.length) {
+        const [a, b] = q.pop(), p = inc[a], e = people[b];
+        ["father", "mother"].forEach(k => { if (inc[p[k]] && people[e[k]] && sameName(inc[p[k]].name, people[e[k]].name)) pair(p[k], e[k]); });
+        ["children", "spouses"].forEach(k => (e[k] || []).forEach(x => { const c = p[k].filter(y => people[x] && inc[y].gender === people[x].gender && sameName(inc[y].name, people[x].name)); if (c.length === 1) pair(c[0], x); }));
+      }
+      return map;
+    }
+    async function readGedcom(file) {
+      if (file.size > 60e6) return alert("الملف كبير جداً (أكثر من 60 ميغابايت).");
+      let text = ""; try { text = gedDecode(await file.arrayBuffer()); } catch { return alert("تعذرت قراءة الملف."); }
+      if (!/(^|[\r\n])\s*0\s+@[^@]+@\s+INDI/.test(text)) return alert(/INSERT INTO|CREATE TABLE|tng_/i.test(text.slice(0, 20000)) || /\.(bak|sql|zip|gz)$/i.test(file.name) ? "هذه نسخة احتياطية لقاعدة بيانات TNG، وليست ملف GEDCOM.\n\nمن إدارة TNG افتح صفحة الاستيراد والتصدير، وصدّر الشجرة، ثم اختر الملف الذي ينتهي بـ ged." : "هذا ليس ملف GEDCOM. لم يتغير شيء.");
+      gedPlan = { text, name: file.name }; gedPreview(true);
+    }
+    function gedPreview(surname) {
+      const g = gedPeople(gedPlan.text, surname), L = Object.values(g.people), map = gedMatch(g.people), old = Object.keys(people).length; Object.assign(gedPlan, { g, map, surname });
+      const row = (k, v) => `<div class="ans"><span>${k}</span><b>${v}</b></div>`, sample = L.filter(p => p.father && g.people[p.father]).slice(0, 3).map(p => `${esc(p.name)} ← ${esc(g.people[p.father].name)}`).join("<br/>") || L.slice(0, 3).map(p => esc(p.name)).join("<br/>");
+      lockSheet("استيراد شجرة", `<p class="hint" style="overflow-wrap:anywhere;">${esc(gedPlan.name)}</p>${row("الأفراد في الملف", L.length)}${row("العائلات", g.fams)}${row("لهم تاريخ ميلاد", L.filter(p => p.birth).length)}${old ? row("موجودون عندك من قبل", map.size) + row("سيُضافون", L.length - map.size) : ""}
+        <div class="sup" style="margin:10px 0;"><b>مثال من الأسماء (الابن ← الأب):</b><br/>${sample}</div>
+        ${g.hidden ? `<div class="warn">${g.hidden} من الأحياء أسماؤهم مخفية في الملف (Living). أعد التصدير من TNG وأنت داخل بحساب المدير، مع تضمين الأحياء.</div>` : ""}${g.noSex ? `<p class="hint">${g.noSex} شخص نوعه غير محدد في الملف، وقد يحتاج تصحيحاً.</p>` : ""}${g.photos ? `<p class="hint">في الملف إشارة إلى ${g.photos} صورة. الصور نفسها ليست داخل الملف، وتُضاف لاحقاً.</p>` : ""}
+        <label style="display:flex;gap:10px;align-items:center;margin:10px 0;"><input type="checkbox" id="gedSur" ${surname ? "checked" : ""} onchange="gedPreview(this.checked)" style="width:22px;height:22px;" /> اكتب اسم العائلة بعد الاسم</label>
+        <button class="btn btn-block" id="gedGo" onclick="gedApply(false)">${old ? "إضافة إلى شجرتي" : "استيراد الشجرة"}</button>${old ? `<button class="btn btn-danger btn-block" style="margin-top:8px;" onclick="gedApply(true)">حذف الموجود (${old}) والبدء من الملف</button>` : ""}<p class="hint" style="margin-top:8px;">إن بدت الأسماء رموزاً غير مفهومة، فأغلق النافذة ولا تستورد.</p>`);
+    }
+    function gedApply(replace) {
+      if (!gedPlan || currentRole !== "admin") return;
+      const { g, name } = gedPlan, map = replace ? new Map() : gedPlan.map, before = structuredClone(people);
+      if (replace && !confirm(`حذف ${Object.keys(people).length} فرد من شجرتك الحالية، ووضع ${Object.keys(g.people).length} فرد من الملف مكانهم؟\n\nالأعضاء المربوطون بأشخاص في الشجرة سيحتاجون إلى ربط جديد.`)) return;
+      if (replace) people = {};
+      const ids = new Map(); for (const p of Object.values(g.people)) { let id = map.get(p.id) || p.id; if (!map.has(p.id)) while (people[id]) id += "x"; ids.set(p.id, id); }
+      const to = x => x ? ids.get(x) || null : null; let added = 0, filled = 0;
+      for (const p of Object.values(g.people)) {
+        const id = to(p.id), n = { ...p, id, father: to(p.father), mother: to(p.mother), spouses: p.spouses.map(to), children: p.children.map(to) }, e = map.has(p.id) ? people[id] : null;
+        if (!e) { people[id] = n; added++; continue; }
+        let c = 0; ["birth", "death", "place", "phone", "cemetery", "note", "nick", "source", "father", "mother"].forEach(k => { if (!e[k] && n[k]) { e[k] = n[k]; c++; } });
+        e.spouses = [...new Set([...(e.spouses || []), ...n.spouses])]; e.children = [...new Set([...(e.children || []), ...n.children.filter(x => { const y = people[x]; return !y || y.father === id || y.mother === id || !map.size; })])]; if (c) filled++;
+      }
+      const cut = breakCycles(); syncFamilyLinks();
+      // نفتح الشجرة على أكبر فرع
+      const size = {}, count = (id, d = 0) => size[id] ?? (d > 200 ? 0 : (size[id] = 0, size[id] = 1 + (people[id].children || []).reduce((a, c) => a + (people[c] ? count(c, d + 1) : 0), 0)));
+      if (replace || !before[focusId]) focusId = Object.keys(people).reduce((a, b) => count(b) > count(a) ? b : a); rootId = null; collapsed.clear();
+      recordAudit("استيراد GEDCOM", name, before); const saved = saveAll(); gedPlan = null; closeModal("lockModal"); renderAll();
+      alert(`تم الاستيراد.\n\nأُضيف: ${added}\nأُكمل نقصهم: ${filled}\nالمجموع الآن: ${Object.keys(people).length}${cut.length ? `\n\nأُصلحت روابط متعارضة، راجعها:\n${cut.slice(0, 10).join("\n")}` : ""}${cloudOn ? "\n\nأبقِ التطبيق مفتوحاً حتى تظهر كلمة «محفوظ ✓» أعلى الشاشة." : ""}${saved ? "" : "\n\nتنبيه: ذاكرة المتصفح ممتلئة على هذا الهاتف."}`);
+    }
+
     function applyBackup(raw, fileName) {
       if (currentRole !== "admin") return;
       const full = raw && raw.app === "juzoor";
