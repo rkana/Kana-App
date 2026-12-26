@@ -703,6 +703,40 @@
     @media print { body.nosave > * { display: none !important; } body.nosave::before { content: "الطباعة متاحة للعضو الذهبي"; display: block; text-align: center; padding: 60px 20px; font-size: 20px; } }
     body.member:not(.editor) nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
     .sync-bad { color: #fde68a; }
+    /* العرض الكبير: شاشة رئيسية بأزرار واضحة، وخط أكبر في كل مكان */
+    #easyBar, #easyHome, #tour { display: none; }
+    body.easy .news-ticker, body.easy .subbar, body.easy nav.bottom-nav, body.easy .h-actions, body.easy .brand small, body.easy .explain, body.easy #backupBar { display: none !important; }
+    body.easy .container, body.easy .sheet { zoom: 1.25; }
+    body.easy .container { padding-bottom: 30px; }
+    body.easy .sheet { max-height: 70dvh; }
+    body.easy .picker-list { max-height: 36dvh; }
+    body.easy .grid-2, body.easy .row2, body.easy .grid-kids { grid-template-columns: 1fr; }
+    body.easy .close-btn { width: 42px; height: 42px; }
+    body.easy .search-row input { font-size: 18px; padding: 13px 16px 13px 42px; }
+    body.easy .s-item { font-size: 18px; padding: 16px 14px; } body.easy .s-item small { font-size: 14px; }
+    body.easy .map-fab { bottom: calc(94px + env(safe-area-inset-bottom)); gap: 12px; padding: 7px 12px; }
+    body.easy .map-fab button { width: 54px; height: 54px; font-size: 26px !important; } body.easy .map-fab button:nth-child(n+4) { display: none; }
+    body.easy .toast { font-size: 17px; }
+    body.easy #easyBar { display: block; background: var(--surface); border-top: 1px solid var(--border); padding: 9px 12px calc(9px + env(safe-area-inset-bottom)); z-index: 40; }
+    #easyBar button { width: 100%; min-height: 60px; border: 0; border-radius: 18px; background: var(--primary); color: #fff; font-size: 21px; font-weight: 800; cursor: pointer; }
+    body.easy.ehome #easyHome { display: block; position: fixed; inset: 0; z-index: 60; overflow-y: auto; background: var(--bg); padding: calc(20px + env(safe-area-inset-top)) 16px 24px; }
+    .eh-in { max-width: 520px; margin: 0 auto; }
+    .eh-in h1 { font-size: 27px; font-weight: 800; line-height: 1.4; } .eh-in > p { font-size: 18px; color: var(--muted); font-weight: 600; margin-bottom: 14px; }
+    .eh-news { background: var(--accent-soft); color: #78350f; border-radius: 18px; padding: 13px 16px; font-size: 18px; font-weight: 700; line-height: 1.7; margin-bottom: 12px; }
+    .eh-b { width: 100%; min-height: 78px; display: flex; align-items: center; gap: 16px; text-align: right; padding: 12px 18px; margin-bottom: 11px; border-radius: 22px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font-size: 22px; font-weight: 800; box-shadow: var(--shadow-sm); cursor: pointer; }
+    .eh-b i { font-style: normal; font-size: 32px; width: 42px; text-align: center; flex-shrink: 0; } .eh-b.first { background: var(--primary); color: #fff; border-color: transparent; }
+    .eh-b:active { transform: scale(0.98); }
+    .eh-x { display: block; width: 100%; min-height: 54px; background: none; border: 0; color: var(--muted); font-size: 16px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+    /* شرح أول دخول */
+    #tour.open { display: flex; position: fixed; inset: 0; z-index: 84; flex-direction: column; background: var(--surface); padding: calc(14px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom)); overflow-y: auto; }
+    #tour .tr-skip { align-self: flex-start; background: none; border: 0; color: var(--muted); font-size: 15px; font-weight: 700; min-height: 44px; cursor: pointer; }
+    #tour .tr-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; max-width: 440px; width: 100%; margin: 0 auto; padding: 10px 0; }
+    #tour h2 { font-size: 25px; font-weight: 800; margin: 22px 0 8px; line-height: 1.4; } #tour .tr-mid > p { font-size: 17px; line-height: 1.9; color: #475569; font-weight: 600; }
+    .tr-pic { background: var(--primary-soft); border-radius: 26px; min-height: 200px; padding: 22px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+    .tr-c { background: #fff; border: 2px solid #60a5fa; border-radius: 16px; padding: 9px 16px; font-size: 16px; font-weight: 800; color: #0f172a; box-shadow: var(--shadow-sm); display: inline-flex; align-items: center; gap: 10px; max-width: 100%; } .tr-c.f { border-color: #f472b6; } .tr-c.on { border-color: #d97706; background: #fffbeb; }
+    .tr-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .tr-dots { display: flex; gap: 8px; justify-content: center; margin: 14px 0; } .tr-dots i { width: 9px; height: 9px; border-radius: 9px; background: var(--border); } .tr-dots i.on { width: 26px; background: var(--primary); }
+    #tour .tr-go { width: 100%; max-width: 440px; margin: 0 auto; min-height: 56px; font-size: 18px; }
   </style>
 </head>
 <body>
@@ -819,12 +853,17 @@
     </button>
   </nav>
 
+  <div id="easyBar"><button onclick="easyHome()">🏠 الرئيسية</button></div>
+  <div id="easyHome"></div>
+  <div id="tour" role="dialog" aria-label="شرح البداية"></div>
+
   <!-- نافذة تبديل الصلاحيات -->
   <div class="backdrop" id="roleModal" onclick="if(event.target.id==='roleModal') closeModal('roleModal')">
     <div class="sheet">
       <div class="handle"></div>
       <div class="sheet-head"><h2>الصلاحيات والأدوار</h2><button class="close-btn" onclick="closeModal('roleModal')">✕</button></div>
       <button class="btn btn-soft btn-block" id="logoutBtn" style="margin-bottom:12px;" onclick="logout()">تسجيل الخروج</button>
+      <div id="roleView"></div>
       <p style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">جرّب التطبيق من منظور كل صلاحية لترى كيف يعمل نظام التحكم والموافقات.</p>
       <div class="card" style="cursor:pointer;" onclick="setRole('admin')">
         <div style="display:flex;justify-content:space-between;align-items:center;"><strong>👑 الأدمن العام (أنت)</strong><span class="tag gold">تحكم كامل</span></div>
@@ -1445,6 +1484,7 @@
         const msg = m.status === "pending" ? "طلبك بانتظار موافقة الأدمن." + (joinSaved() ? ` رمز التحقق الذي تقرؤه له: ${joinSaved()}` : "") : m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "لا يوجد حساب عضو بهذه البيانات.";
         cloudKick(msg); throw new CloudError(403, msg);
       }
+      forgetInvite(); // دخل بحسابه، فلم يعد رمز الدعوة يلزمه
       if (m.role === "admin" && !m.pub_key) { gateMode = "e2e"; showGate("e2e"); return; } // أول مرة: إنشاء المفاتيح
       if (wrap) {
         try {
@@ -1481,7 +1521,7 @@
       setRole(session.role); switchTab("main");
       if (fresh) toast(cloudMember ? `أهلاً ${cs.name}` : "أهلاً بك");
       if (wantInstall) { wantInstall = false; lockSheet("تثبيت التطبيق", `<div class="install-box">${installHtml()}</div>`); }
-      applyGuard(); vaultLoad(); setTimeout(() => termsOk() || !fund.view ? guardNotice() : termsNotice(), 500); setTimeout(maybeToday, 900);
+      applyGuard(); vaultLoad(); setTimeout(() => termsOk() || !fund.view ? guardNotice() : termsNotice(), 500); startEasy(); setTimeout(maybeTour, 800); setTimeout(maybeToday, 900);
     }
     async function cloudRecheck() { try { const m = await rpc("my_status"); if (m.status !== "active") cloudKick(m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "انتهت الجلسة. ادخل من جديد."); } catch {} }
     function cloudKick(msg) {
@@ -1551,7 +1591,7 @@
         const k = await kdf(v("gPass"), l.id), pair = await newPair();
         await account({ action: "register", code, login: l.id, aliases, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
           sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), way, chain, sex: v("gSex") === "F" ? "F" : "M", inv: await shaHex(code), rel: wayText(way, chain, v("gSex")), name: name1, phone, agree: { v: TERMS_V, at: Date.now() }, pub: pair.pub }, "apply") });
-        try { localStorage.setItem(TERMS_KEY, TERMS_V); localStorage.removeItem(INV_KEY); inviteCode = ""; localStorage.setItem("juzoor_join_v52", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch {}
+        try { localStorage.setItem(TERMS_KEY, TERMS_V); forgetInvite(); localStorage.setItem("juzoor_join_v52", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch {}
         joinCode = await resetTag(pair.pub); renderGate("sent");
       } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
       finally { btn.disabled = false; btn.textContent = label; }
@@ -2051,7 +2091,7 @@
       } finally { btn.disabled = false; }
     }
     function cloudAccountSheet() {
-      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `<button class="btn btn-soft btn-block" id="btnDocs" style="margin-bottom:12px;" onclick="openDocs()">🗂️ مستنداتي ومواعيد انتهائها${docsDue().length ? ` (${docsDue().length} 🔔)` : ""}</button><div class="row2" style="margin-bottom:12px;"><button class="btn btn-soft" onclick="openTerms()">📄 الشروط والخصوصية</button>${cloudMember ? `<button class="btn btn-soft" id="btnAskDel" onclick="askDelete()">طلب حذف حسابي</button>` : ""}</div>${cloudMember && fund.view && (fund.view.reqs || []).length ? `<div class="sup" style="margin-bottom:12px;"><b>اقتراحاتك بانتظار الأدمن (${fund.view.reqs.length})</b><br/>${fund.view.reqs.map(esc).join("، ")}</div>` : ""}<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npO">كلمة المرور الحالية</label><input id="npO" type="password" required autocomplete="current-password" /></div><div class="field"><label for="npA">كلمة مرور جديدة (10 أحرف على الأقل)</label><input id="npA" type="password" minlength="10" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
+      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `${viewBtns()}<button class="btn btn-soft btn-block" id="btnDocs" style="margin-bottom:12px;" onclick="openDocs()">🗂️ مستنداتي ومواعيد انتهائها${docsDue().length ? ` (${docsDue().length} 🔔)` : ""}</button><div class="row2" style="margin-bottom:12px;"><button class="btn btn-soft" onclick="openTerms()">📄 الشروط والخصوصية</button>${cloudMember ? `<button class="btn btn-soft" id="btnAskDel" onclick="askDelete()">طلب حذف حسابي</button>` : ""}</div>${cloudMember && fund.view && (fund.view.reqs || []).length ? `<div class="sup" style="margin-bottom:12px;"><b>اقتراحاتك بانتظار الأدمن (${fund.view.reqs.length})</b><br/>${fund.view.reqs.map(esc).join("، ")}</div>` : ""}<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npO">كلمة المرور الحالية</label><input id="npO" type="password" required autocomplete="current-password" /></div><div class="field"><label for="npA">كلمة مرور جديدة (10 أحرف على الأقل)</label><input id="npA" type="password" minlength="10" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
     }
     async function cloudNewPass(e) {
       e.preventDefault(); const a = document.getElementById("npA").value; if (a !== document.getElementById("npB").value) return toast("كلمتا المرور غير متطابقتين");
@@ -2236,6 +2276,8 @@
     // ويبقى في هذا الهاتف يومين حتى لا يضيع بعد تثبيت التطبيق
     const INV_KEY = "juzoor_inv_v54";
     let inviteCode = "", wantInstall = false;
+    function forgetInvite() { inviteCode = ""; inviteOpen = false; try { localStorage.removeItem(INV_KEY); } catch {} }
+    function clearInvite() { forgetInvite(); const i = document.getElementById("gCode"); if (i) { i.value = ""; i.focus(); } document.getElementById("clrInv")?.remove(); toast("تم مسح الرمز من هذا الهاتف"); }
     if (cloudOn) {
       const h = location.hash; try { const r = JSON.parse(localStorage.getItem(INV_KEY)); if (r && Date.now() - r.t < 1728e5 && /^[A-Z0-9-]{16,24}$/.test(r.c)) inviteCode = r.c; } catch {}
       if (/^#i=[A-Za-z0-9-]{16,24}$/.test(h)) { inviteCode = h.slice(3).toUpperCase(); try { localStorage.setItem(INV_KEY, JSON.stringify({ c: inviteCode, t: Date.now() })); } catch {} }
@@ -2274,7 +2316,7 @@
         ${field("gPass", "كلمة المرور الجديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">تغيير ودخول</button>`;
       const login = `${field("gPhone", "رقم الهاتف أو الإيميل", `autocomplete="username" ${ltr}`)}
         ${field("gPass", "كلمة المرور", 'type="password" autocomplete="current-password"')}<button class="btn btn-block">دخول</button>`;
-      const reg = `${field("gCode", "رمز الدعوة", 'autocomplete="off" autocapitalize="characters" dir="ltr" style="text-align:right;" placeholder="من الأدمن أو مشرف فرعك"' + (inviteCode ? ` value="${esc(inviteCode)}"` : ""))}
+      const reg = `${field("gCode", "رمز الدعوة", 'autocomplete="off" autocapitalize="characters" dir="ltr" style="text-align:right;" placeholder="من الأدمن أو مشرف فرعك"' + (inviteCode ? ` value="${esc(inviteCode)}"` : ""))}${inviteCode ? `<button type="button" class="gate-link" id="clrInv" style="margin-top:-6px;" onclick="clearInvite()">✕ مسح الرمز</button>` : ""}
         ${cloudOn ? `<h2>من أنت؟</h2><div class="row2">${field("gName", "اسمك الأول", 'autocomplete="off" maxlength="60"')}<div class="field"><label for="gSex">النوع</label><select id="gSex" required><option value="">اختر</option><option value="M">ذكر</option><option value="F">أنثى</option></select></div></div>
         <div class="field"><label for="gIn">صلتك بالعائلة</label><select id="gIn" required onchange="regMode(this.value)"><option value="">اختر</option>${Object.entries(WAYS).map(([k, w]) => `<option value="${k}">${w.t}</option>`).join("")}</select></div><div id="regWay"></div>` : `<h2>أسئلة العائلة</h2>
         ${field("gName", "اسمك كما هو في الشجرة", 'autocomplete="off"')}
@@ -2377,7 +2419,7 @@
       if (acc && people[acc.personId]) { focusId = acc.personId; updatePickerBtn("relA", acc.personId, "— اختر الشخص —"); }
       setRole(x.role);
       switchTab("main");
-      toast(acc ? `أهلاً ${acc.name}` : "أهلاً بك");
+      toast(acc ? `أهلاً ${acc.name}` : "أهلاً بك"); startEasy();
       setTimeout(maybeToday, 900);
     }
     // قفل تلقائي بعد الخروج من التطبيق أو تركه
@@ -3148,10 +3190,79 @@
     }
 
     /* ===== الأدوار والصلاحيات ===== */
+    /* ===== العرض الكبير ===== */
+    const EASY_KEY = "juzoor_easy_v63", TOUR_KEY = "juzoor_tour_v63";
+    let easyOn = false; try { easyOn = localStorage.getItem(EASY_KEY) === "1"; } catch {}
+    const viewBtns = () => `<div class="row2" style="margin-bottom:12px;"><button class="btn btn-soft" id="btnEasy" onclick="setEasy(${!easyOn})">${easyOn ? "العرض العادي" : "👓 عرض كبير وسهل"}</button><button class="btn btn-soft" id="btnTour" onclick="closeModal('lockModal');closeModal('roleModal');openTour()">شرح البداية</button></div>`;
+    function setEasy(on) {
+      easyOn = Boolean(on); try { localStorage.setItem(EASY_KEY, easyOn ? "1" : "0"); } catch {}
+      document.querySelectorAll(".backdrop.open").forEach(b => closeModal(b.id));
+      if (easyOn) return startEasy();
+      document.body.classList.remove("easy", "ehome"); switchTab("main"); toast("عاد العرض العادي");
+    }
+    function startEasy() { document.body.classList.toggle("easy", easyOn); if (easyOn) easyHome(); }
+    function easyHome() { document.querySelectorAll(".backdrop.open").forEach(b => closeModal(b.id)); document.body.classList.add("ehome"); renderEasy(); document.getElementById("easyHome").scrollTop = 0; }
+    function renderEasy() {
+      if (!easyOn || !document.body.classList.contains("ehome")) return;
+      const me = meId(), h = new Date().getHours(), b = (k, i, t, c = "") => `<button class="eh-b ${c}" data-go="${k}" onclick="easyGo('${k}')"><i>${i}</i><span>${t}</span></button>`;
+      document.getElementById("easyHome").innerHTML = `<div class="eh-in"><h1>${h >= 4 && h < 12 ? "صباح الخير" : "مساء الخير"}${me ? ` يا ${esc(people[me].name.split(/\s+/)[0])}` : ""}</h1><p>${new Date().toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" })}</p>
+        ${newsList.length ? `<div class="eh-news">📰 ${esc(newsList[0])}</div>` : ""}
+        ${me ? b("mine", "👨‍👩‍👧", "أسرتي", "first") : ""}${b("find", "🔍", "ابحث عن قريب", me ? "" : "first")}${b("tree", "🌳", "شجرة العائلة")}${b("rel", "🤝", "كيف يقرب لي؟")}${b("today", "☀️", "اليوم في عائلتنا")}${b("write", "✍️", currentRole === "admin" ? "اكتب ملاحظة" : "اكتب للأدمن")}${currentRole === "admin" || isEditor() ? b("admin", "🛡️", "الإدارة") : ""}
+        <button class="eh-x" onclick="setEasy(false)">العودة إلى العرض العادي</button></div>`;
+    }
+    function easyGo(k) {
+      if (k === "today") return openToday();
+      if (k === "write") return openSuggestionModal();
+      document.body.classList.remove("ehome");
+      if (k === "mine") { focusId = meId() || focusId; setDisplayMode("family"); } else if (k === "tree") setDisplayMode("tree"); else switchTab({ find: "people", rel: "rel", admin: "admin" }[k]);
+      document.querySelectorAll(".panel.active").forEach(p => { p.scrollTop = 0; });
+    }
+    /* ===== شرح أول دخول ===== */
+    let tourAt = 0;
+    function tourDue() { if (!cloudMember || !session) return false; try { return !["*", session.id].includes(localStorage.getItem(TOUR_KEY)); } catch { return false; } }
+    function maybeTour() {
+      if (!tourDue() || document.body.classList.contains("locked")) return;
+      if (document.querySelector(".backdrop.open") || !termsOk()) { setTimeout(maybeTour, 700); return; }
+      openTour();
+    }
+    function openTour() { tourAt = 0; renderTour(); document.getElementById("tour").classList.add("open"); }
+    function endTour(easy) {
+      document.getElementById("tour").classList.remove("open"); if (session) try { localStorage.setItem(TOUR_KEY, session.id); } catch {}
+      if (easy === undefined || easy === easyOn) return; setEasy(easy);
+    }
+    function tourGo(n) { tourAt = n; renderTour(); document.getElementById("tour").scrollTop = 0; }
+    function renderTour() {
+      const me = meId(), p = me && people[me], dad = p && people[p.father], first = p ? esc(p.name.split(/\s+/)[0]) : cs && cloudMember ? esc(String(cs.name || "").split(/\s+/)[0]) : "";
+      const card = (t, c = "") => `<div class="tr-c ${c}">${t}</div>`;
+      const S = [
+        [`${dad ? card(esc(trunc(dad.name, 22))) + '<div style="color:var(--muted);">│</div>' : ""}${card(p ? `📍 ${esc(trunc(p.name, 22))}` : "🌳 شجرة العائلة", "on")}`, `أهلاً${first ? ` يا ${first}` : " بك"}`, p ? "هذه شجرة عائلتك، وهذا مكانك فيها." : "هنا تجتمع عائلتك كلها في شجرة واحدة."],
+        [`${card("👴 الجد")}<div class="tr-row">${card("👨 العم")}${card("👩 العمة 👆", "f on")}</div>`, "اضغط على أي اسم", "تفتح بطاقته، وترى ماذا يقرب لك. حرّك الشجرة بإصبع، وكبّرها بإصبعين أو بزر +."],
+        [`<div style="font-size:54px;line-height:1.2;">📷</div>${card("✏️ طلب تعديل", "on")}`, "ساعدنا نكملها", "عندك صورة قديمة أو معلومة ناقصة؟ افتح بطاقة الشخص واضغط «طلب تعديل». تظهر للجميع بعد موافقة الأدمن."]
+      ], n = S.length, last = tourAt >= n;
+      document.getElementById("tour").innerHTML = `${last ? "" : `<button class="tr-skip" onclick="tourGo(${n})">تخطٍ</button>`}<div class="tr-mid">${last ? `<h2 style="margin-top:0;">أي عرض يريحك؟</h2><p style="margin-bottom:18px;">تستطيع تغييره لاحقاً من زر حسابك في الأعلى.</p>
+          <button class="eh-b" id="trEasy" onclick="endTour(true)"><i>👓</i><span>كبير وسهل<br/><small style="font-size:14.5px;font-weight:600;color:var(--muted);">خط كبير وأزرار قليلة</small></span></button>
+          <button class="eh-b" id="trNorm" onclick="endTour(false)" style="font-size:18px;"><i>📱</i><span>العادي<br/><small style="font-size:14px;font-weight:600;color:var(--muted);">كل الخيارات على الشاشة</small></span></button>`
+        : `<div class="tr-pic">${S[tourAt][0]}</div><h2>${S[tourAt][1]}</h2><p>${S[tourAt][2]}</p>`}</div>
+        <div class="tr-dots">${[...S, 0].map((x, i) => `<i class="${i === tourAt ? "on" : ""}"></i>`).join("")}</div>${last ? "" : `<button class="btn tr-go" onclick="tourGo(${tourAt + 1})">التالي</button>`}`;
+    }
+    /* ===== زر الرجوع في الهاتف: يغلق المفتوح أولاً بدل الخروج من التطبيق ===== */
+    let backArmed = false;
+    function backStep() {
+      if (document.body.classList.contains("locked")) return false;
+      if (document.getElementById("book").classList.contains("open")) { closeBook(); return true; }
+      const t = document.getElementById("tour"); if (t.classList.contains("open")) { if (tourAt) tourGo(tourAt - 1); else endTour(); return true; }
+      const z = [...document.querySelectorAll(".backdrop.open")].sort((a, b) => (Number(getComputedStyle(b).zIndex) || 0) - (Number(getComputedStyle(a).zIndex) || 0))[0]; if (z) { z.click(); return true; }
+      if (easyOn) { if (document.body.classList.contains("ehome")) return false; easyHome(); return true; }
+      if (activeTab !== "main") { switchTab("main"); return true; }
+      return false;
+    }
+    addEventListener("pointerdown", () => { if (!backArmed && !document.body.classList.contains("locked")) { backArmed = true; history.pushState({ b: 1 }, ""); } }, true);
+    addEventListener("popstate", () => { if (!backArmed) return; if (backStep()) history.pushState({ b: 1 }, ""); else { backArmed = false; toast("اضغط رجوع مرة أخرى للخروج"); } });
+
     function openRoleModal() {
       if (cloudOn && cloudMember) return cloudAccountSheet();
       if (session && session.role !== "admin") { if (confirm("تسجيل الخروج من حسابك؟")) logout(); return; }
-      document.getElementById("logoutBtn").style.display = session ? "" : "none";
+      document.getElementById("roleView").innerHTML = viewBtns(); document.getElementById("logoutBtn").style.display = session ? "" : "none";
       document.getElementById("roleModal").classList.add("open"); }
     function setRole(r) {
       if (!canBe(r)) return;
@@ -3497,7 +3608,7 @@
     }
     function openToday() { renderToday(); today.seen = dayKey(); saveToday(); const m = document.getElementById("todayModal"); m.classList.add("open"); m.querySelector(".sheet").scrollTop = 0; }
     function maybeToday() {
-      if (!today.auto || today.seen === dayKey() || Object.keys(people).length < 4 || document.body.classList.contains("locked") || document.querySelector(".backdrop.open") || activeTab !== "main") return;
+      if (easyOn || tourDue() || !today.auto || today.seen === dayKey() || Object.keys(people).length < 4 || document.body.classList.contains("locked") || document.querySelector(".backdrop.open") || activeTab !== "main") return;
       openToday();
     }
 
@@ -3810,7 +3921,7 @@
 
     function renderAll() {
       applyLook();
-      renderBackupBar();
+      renderBackupBar(); renderEasy();
       updateFundBtn();
       document.getElementById("headStats").innerHTML = headText();
       updatePendingDot();
@@ -4625,7 +4736,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 61;
+    const APP_V = 63;
     function renderAdmin() {
       const box = document.getElementById("adminContainer"), key = d => (d.querySelector("summary") || {}).textContent, open = [...box.querySelectorAll("details[open]")].map(key);
       renderAdminBody(); box.insertAdjacentHTML("afterbegin", `<p id="appVer" class="hint" style="text-align:center;margin-bottom:8px;">عائلتنا — النسخة <b>${APP_V}</b></p>`); if (open.length) box.querySelectorAll("details").forEach(d => { if (open.includes(key(d))) d.open = true; });
@@ -5405,7 +5516,7 @@
         if (session.role !== "admin") setRole(session.role);
       }
       renderAll();
-      renderTree(true);
+      renderTree(true); startEasy();
     })();
     if (bootCut.length && !document.body.classList.contains("locked")) setTimeout(() => alert(`أُصلحت روابط نسب متعارضة، راجعها:\n${bootCut.join("\n")}`), 300);
     checkMirror().then(() => { if (!storeWasEmpty) mirrorSoon(); }).then(loadPhotos).then(() => { if (Object.keys(photoCache).length && !document.body.classList.contains("locked")) renderAll(); setTimeout(maybeToday, 700); });
