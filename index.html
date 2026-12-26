@@ -1671,7 +1671,11 @@
       const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
       const raw = randomCode(10), done = await cloudDo(async () => { await rpc("create_invite", { hash: await shaHex(raw), label_box: await box(ck.ak, label, "label") }); return 1; }); if (!done) return;
       const code = (raw + await pubTag(ck.pub)).match(/.{4}/g).join("-");
-      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button>`);
+      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button><button class="btn btn-soft btn-block" id="copyCode" style="margin-top:8px;" onclick="copyInvite('${esc(code)}')">نسخ الرمز فقط</button>`);
+    }
+    function copyInvite(code) {
+      const manual = () => prompt("انسخ الرمز:", code);
+      if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => { toast("تم نسخ الرمز"); const b = document.getElementById("copyCode"); if (b) b.textContent = "✓ تم النسخ"; }, manual); else manual();
     }
     function cloudShareInvite(code) {
       const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح الرابط: ${location.origin + location.pathname}#i=${code}\n2) اكتب اسمك ورقم هاتفك وإيميلك وكلمة مرور تختارها\n3) انتظر موافقتي، ثم ادخل برقمك أو إيميلك\n(إن لم يظهر الرمز وحده فاكتبه: ${code})\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
@@ -1749,6 +1753,15 @@
         closeModal("lockModal"); toast("تم تغيير كلمة المرور");
       } catch (x) { toast(x.message || "تعذر التغيير"); } finally { btn.disabled = false; }
     }
+    // الهاتف والإيميل مقفلان بمفتاح الأدمن، ولا يظهران إلا هنا
+    function contactHtml(m) {
+      const a = m.info; if (!a) return "";
+      const tail = v => String(v || "").replace(/\D/g, "").slice(-8), low = v => String(v || "").toLowerCase();
+      const same = cloudAdmin.members.filter(x => x !== m && x.info && ((tail(a.phone) && tail(a.phone) === tail(x.info.phone)) || (a.mail && low(a.mail) === low(x.info.mail)) || (a.person && a.person === x.info.person)));
+      const css = "color:var(--primary);font-weight:700;overflow-wrap:anywhere;text-decoration:none;";
+      return `<div class="who" style="font-size:13.5px;line-height:2;margin-top:2px;">${a.phone ? `<div>📞 <a href="tel:${esc(a.phone)}" style="${css}"><bdi dir="ltr">${esc(a.phone)}</bdi></a></div>` : ""}<div>✉️ ${a.mail ? `<bdi dir="ltr" style="${css}user-select:all;">${esc(a.mail)}</bdi>` : `<span style="color:var(--muted);">لم يسجل إيميلاً</span>`}</div>
+        ${same.length ? `<div style="color:var(--danger);font-weight:700;">تنبيه: يتشابه مع حساب ${same.map(x => esc(memberName(x))).join("، ")}</div>` : ""}</div>`;
+    }
     function cloudCardsHtml() {
       const day = t => new Date(t).toLocaleDateString("ar-EG", { day: "numeric", month: "long" }), M = cloudAdmin.members.filter(m => m.role !== "admin"), pend = M.filter(m => m.status === "pending"), rest = M.filter(m => m.status !== "pending");
       const ok = r => r === "ok" ? `<b class="ok">✓ مطابق</b>` : `<b class="unk">؟ غير مسجل في الشجرة</b>`, b = (t, js, c = "btn-soft") => `<button class="btn ${c}" style="padding:5px 10px;" onclick="${js}">${t}</button>`;
@@ -1760,14 +1773,14 @@
           const a = m.info; if (!a) return `<div class="req-card"><h3>طلب غير مقروء</h3>${b("حذف", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div>`;
           const hit = a.rel ? null : matchAnswers(a), person = people[approvePick[m.user_id]] ? approvePick[m.user_id] : hit && hit.id, taken = person && M.some(x => x !== m && x.info && x.info.person === person);
           const res = k => hit ? ok(k) : `<b style="color:var(--danger);">؟</b>`;
-          return `<div class="req-card"><h3>${person ? esc(getLineageString(person)) : esc(a.name)}</h3><p style="margin-bottom:4px;">📞 <bdi dir="ltr">${esc(a.phone)}</bdi></p>
+          return `<div class="req-card"><h3>${person ? esc(getLineageString(person)) : esc(a.name)}</h3>${contactHtml(m)}
           ${a.rel ? `<p style="margin:4px 0;">يقول إنه غير موجود في الشجرة.<br>صلته بالعائلة: <b>${esc(a.rel)}</b></p>` : `<div class="ans"><span>الاسم: ${esc(a.name)}، الأب: ${esc(a.father)}</span>${res("ok")}</div><div class="ans"><span>الجد: ${esc(a.grand)}</span>${res(hit && hit.grand)}</div><div class="ans"><span>${a.kind === "brother" ? "الأخ" : a.kind === "gmom" ? "الجدة" : "الأخت"}: ${esc(a.third)}</span>${res(hit && hit.third)}</div>`}
           ${hit && !a.rel ? "" : `<p style="margin:4px 0;color:var(--danger);font-weight:700;">${a.rel ? "" : "الأجوبة لا تطابق الشجرة. "}اتصل به وتأكد من هويته قبل أن توافق.</p>`}${hit && hit.many ? `<p style="margin:4px 0;">أكثر من شخص يطابق هذه الأجوبة. تأكد من هويته.</p>` : ""}${taken ? `<p style="margin:4px 0;color:var(--danger);font-weight:700;">لهذا الشخص حساب آخر.</p>` : ""}
           <div class="row2" style="margin-top:8px;">${person ? b("✓ موافقة", `cloudApprove('${m.user_id}','${person}')`, "btn-success") : b("قبول دون ربط", `cloudApprove('${m.user_id}')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div><div style="margin-top:8px;">${b(person ? "تغيير الشخص" : "هو موجود في الشجرة: اختره", `cloudPick('${m.user_id}')`)}</div></div>`; }).join("")}</div>` : ""}
         ${(L => L.length ? `<div class="card"><h2>🔑 نسوا كلمة المرور (${L.length})</h2>${L.map(m => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(memberName(m))}</strong><span>ينتظر موافقتك</span></div>${b("تحقق", `cloudResetSheet('${m.user_id}')`, "btn-success")}</div>`).join("")}</div>` : "")(rest.filter(m => cloudAdmin.resets.some(x => x.member === m.user_id)))}
         <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" /><button class="btn" style="white-space:nowrap;" onclick="cloudInvite()">إنشاء رمز</button></div>
           ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
-        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2><input type="hidden" id="apId" />${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info" style="flex:1 0 100%;"><strong>${esc(memberName(m))}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}${m.info && !people[m.info.person] ? ` · ${esc(m.info.rel || "غير مربوط بالشجرة")}` : ""}</span></div>
+        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2><input type="hidden" id="apId" />${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info" style="flex:1 0 100%;"><strong>${esc(memberName(m))}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}${m.info && !people[m.info.person] ? ` · ${esc(m.info.rel || "غير مربوط بالشجرة")}` : ""}</span>${contactHtml(m)}</div>
           ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_status',{member:'${m.user_id}',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${m.trusted && m.status === "active" && !m.last_seen ? b("إبلاغه بالقبول", `cloudTell('${m.user_id}')`) : ""}${m.trusted && m.status === "active" && !people[m.info.person] ? b("ربط بالشجرة", `cloudPick('${m.user_id}')`) : ""}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
     }
     if (cloudOn) {
@@ -4706,7 +4719,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 49, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 51, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
