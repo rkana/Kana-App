@@ -1247,7 +1247,7 @@
     const CS_KEY = "juzoor_cloud_v42", CSENT_KEY = "juzoor_cloud_sent_v42";
     let cs = cloudOn ? loadJson(CS_KEY) : null; // {access, refresh, exp, role, person, name}
     let sent = cloudOn ? { p: {}, photos: {}, news: "", rev: -1, ...(loadJson(CSENT_KEY) || {}) } : null;
-    let cloudMember = false, cloudBusy = null, cloudTimer = null, cloudState = "", cloudAdmin = { members: [], invites: [] }, cloudReady = false, refreshing = null;
+    let cloudMember = false, cloudBusy = null, cloudTimer = null, cloudState = "", cloudAdmin = { members: [], invites: [], resets: [] }, cloudReady = false, refreshing = null;
     let forceWrite = false;
     // مع الشجرة المشتركة لا يكتب في هذا الهاتف إلا الأدمن بعد دخوله
     function canWrite() { return !cloudOn || forceWrite || Boolean(cs && session && session.role === "admin"); }
@@ -1277,11 +1277,47 @@
       })();
       return refreshing;
     }
-    // آخر 8 أرقام تجعل 0944... و+963944... حساباً واحداً (الخادم يفعل الشيء نفسه)
-    function loginEmail(v) { v = latinDigits(v).trim(); return v.includes("@") ? v.toLowerCase() : `p${v.replace(/\D/g, "").slice(-8)}@members.juzoor.invalid`; }
+    /* ===== التشفير من طرف إلى طرف =====
+       كل اسم وصورة يُقفل في الهاتف قبل الإرسال (AES-256-GCM). الخادم لا يملك أي مفتاح.
+       مفتاح العائلة fk للأعضاء، ومفتاح الأدمن ak لما يراه وحده. كلمة المرور لا تغادر الهاتف: يُرسل برهان مشتق منها. */
+    const enc8 = t => new TextEncoder().encode(t), hex = u => [...new Uint8Array(u)].map(x => x.toString(16).padStart(2, "0")).join("");
+    const rnd = n => crypto.getRandomValues(new Uint8Array(n)), shaHex = async t => hex(await crypto.subtle.digest("SHA-256", typeof t === "string" ? enc8(t) : t));
+    const aesKey = (raw, ex = false) => crypto.subtle.importKey("raw", raw, "AES-GCM", ex, ["encrypt", "decrypt"]);
+    async function stretch(secret, salt, iter) { return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc8(salt), iterations: iter }, await crypto.subtle.importKey("raw", enc8(secret.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]), 256); }
+    async function hkdf(bits, info, salt = new Uint8Array(0)) { return crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: enc8(info) }, await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveBits"]), 256); }
+    async function kdf(pass, id) { const m = await stretch(pass, "juzoor-v1|" + id, 600000); return { proof: hex(await hkdf(m, "auth")), wrap: await aesKey(await hkdf(m, "wrap")) }; }
+    async function lockBytes(key, bytes, ctx) { const iv = rnd(12); return [iv, new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc8(ctx) }, key, bytes))]; }
+    const padJson = o => { const t = JSON.stringify(o), n = enc8(t).length; return enc8(t + " ".repeat((256 - n % 256) % 256)); }; // يخفي الطول التقريبي
+    async function box(key, obj, ctx) { const [iv, c] = await lockBytes(key, padJson(obj), ctx); return `v1.${b64(iv)}.${b64(c)}`; }
+    async function unbox(key, t, ctx) { const [v, iv, c] = t.split("."); if (v !== "v1") throw 0; return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv), additionalData: enc8(ctx) }, key, unb64(c)))); }
+    const EC = { name: "ECDH", namedCurve: "P-256" };
+    async function newPair() { const k = await crypto.subtle.generateKey(EC, true, ["deriveBits"]); return { pub: b64(new Uint8Array(await crypto.subtle.exportKey("raw", k.publicKey))), jwk: await crypto.subtle.exportKey("jwk", k.privateKey) }; }
+    const privKey = jwk => crypto.subtle.importKey("jwk", jwk, EC, false, ["deriveBits"]);
+    async function shared(priv, pub, eph, ctx) { return aesKey(await hkdf(await crypto.subtle.deriveBits({ name: "ECDH", public: await crypto.subtle.importKey("raw", unb64(pub), EC, false, []) }, priv, 256), "seal|" + ctx, unb64(eph))); }
+    async function seal(pub, obj, ctx) { const e = await newPair(), b = await box(await shared(await privKey(e.jwk), pub, e.pub, ctx), obj, ctx); return `v1.${e.pub}.${b.slice(3)}`; }
+    async function unseal(priv, t, ctx) { const [v, eph, iv, c] = t.split("."); if (v !== "v1") throw 0; return unbox(await shared(priv, eph, eph, ctx), `v1.${iv}.${c}`, ctx); }
+    async function pubTag(pub) { const d = new Uint8Array(await crypto.subtle.digest("SHA-256", unb64(pub))), abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; return [...d.slice(0, 6)].map(x => abc[x % 31]).join(""); }
+    // المفاتيح تبقى في هذا الهاتف ما دام الحساب مفتوحاً، وتُمسح عند الخروج
+    let ck = null; // {fk, ak, priv, pub, person, name}
+    function keyDb() { return new Promise((res, rej) => { const r = indexedDB.open("juzoor_keys", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+    async function keyStore(mode, val) { try { const d = await keyDb(); return await new Promise(res => { const st = d.transaction("k", mode === "get" ? "readonly" : "readwrite").objectStore("k"), r = mode === "get" ? st.get("me") : mode === "put" ? st.put(val, "me") : st.delete("me"); r.onsuccess = () => { res(r.result); d.close(); }; r.onerror = () => { res(null); d.close(); }; }); } catch { return null; } }
+    async function openBundle(b) { ck = { fk: await aesKey(unb64(b.fk), true), ak: await aesKey(unb64(b.ak)), priv: await privKey(b.priv), pub: b.pub }; await keyStore("put", ck); }
+    async function recoveryPack(bundle, email) { const code = randomCode(20), k = await kdf(code, "recovery|" + email); return { code: code.match(/.{5}/g).join("-"), box: await box(k.wrap, bundle, "bundle"), hash: await shaHex(k.proof) }; }
+    async function loginOf(v) {
+      v = latinDigits(v).trim(); if (v.includes("@")) return { id: v.toLowerCase(), email: v.toLowerCase() };
+      const d = v.replace(/\D/g, ""); if (d.length < 8) throw new CloudError(400, "رقم الهاتف غير مكتمل.");
+      // الهاتف نفسه لا يصل إلى الخادم. آخر 8 أرقام تجعل 0944... و+963944... حساباً واحداً
+      const h = hex(await stretch(d.slice(-8), "juzoor-login-v1", 300000)); return { id: h, email: `m${h.slice(0, 48)}@members.juzoor.invalid` };
+    }
+
     const PKEYS = ["name", "gender", "birth", "death", "place", "phone", "cemetery", "graveNo", "note", "photo", "nick", "source", "sure", "father", "mother", "spouses", "children", "stories"];
-    function cloudPerson(p) { const o = {}; PKEYS.forEach(k => { const v = p[k]; if (v && (!Array.isArray(v) || v.length)) o[k] = v; }); return o; }
-    function mark(p) { let a = 2166136261, b = 5381; for (const c of JSON.stringify(cloudPerson(p))) { const x = c.charCodeAt(0); a = Math.imul(a ^ x, 16777619); b = (Math.imul(b, 33) + x) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
+    function splitPerson(p) {
+      const pub = {}, priv = {}, y = extractYear(p.birth), hideBirth = p.birth && (y === 9999 || new Date().getFullYear() - y <= 18);
+      PKEYS.forEach(k => { const v = p[k]; if (v && (!Array.isArray(v) || v.length)) (["phone", "source", "sure"].includes(k) || (k === "birth" && hideBirth) ? priv : pub)[k] = v; });
+      return { pub, priv };
+    }
+    async function lockPerson(id, p) { const x = splitPerson(p); return { pub: await box(ck.fk, x.pub, "p:" + id), priv: Object.keys(x.priv).length ? await box(ck.ak, x.priv, "s:" + id) : null }; }
+    function mark(p) { const x = splitPerson(p); let a = 2166136261, b = 5381; for (const c of JSON.stringify([x.pub, x.priv])) { const n = c.charCodeAt(0); a = Math.imul(a ^ n, 16777619); b = (Math.imul(b, 33) + n) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
     function setCloudState(v) { cloudState = v; const h = document.getElementById("headStats"); if (h && !document.body.classList.contains("locked")) h.innerHTML = headText(); }
     function headText() {
       const n = `${Object.keys(people).length} فرد في العائلة`;
@@ -1295,7 +1331,7 @@
     function cloudSoon() { if (!cloudOn || !cs || cloudMember || !cloudReady) return; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudSync(), 900); }
     function cloudSync() { return cloudBusy ||= doSync().finally(() => { cloudBusy = null; }); }
     async function doSync() {
-      if (!cs || !cloudReady) return;
+      if (!cs || !cloudReady || !ck) return;
       try {
         if (!cloudMember) {
           const changed = Object.keys(people).filter(id => sent.p[id] !== mark(people[id])), removed = Object.keys(sent.p).filter(id => !people[id]);
@@ -1303,16 +1339,16 @@
           if (changed.length || removed.length || sent.news !== JSON.stringify(newsList)) setCloudState("busy");
           // الصور قبل الأسماء حتى لا يرى عضو صورة ناقصة
           const need = new Set(); changed.forEach(id => [people[id].photo, ...(people[id].stories || []).map(x => x.photo)].forEach(x => { if (x && photoCache[x] && !sent.photos[x]) need.add(x); }));
-          for (const id of need) { await cloudFetch(`/storage/v1/object/photos/${id}`, { body: dataBlob(photoCache[id]), headers: { "x-upsert": "true", "Content-Type": "image/jpeg" } }); sent.photos[id] = 1; saveSent(); }
+          for (const id of need) { const [iv, c] = await lockBytes(ck.fk, enc8(photoCache[id]), "f:" + id); await cloudFetch(`/storage/v1/object/photos/${id}`, { body: new Blob([iv, c], { type: "application/octet-stream" }), headers: { "x-upsert": "true", "Content-Type": "application/octet-stream" } }); sent.photos[id] = 1; saveSent(); }
           const before = sent.rev; let rev = before, calls = 0;
           for (let i = 0; i < Math.max(changed.length, removed.length); i += 100) {
-            const part = changed.slice(i, i + 100), marks = {}, data = {}; part.forEach(id => { marks[id] = mark(people[id]); data[id] = cloudPerson(people[id]); });
+            const part = changed.slice(i, i + 100), marks = {}, data = {}; for (const id of part) { if (!people[id]) continue; marks[id] = mark(people[id]); data[id] = await lockPerson(id, people[id]); }
             const gone = removed.slice(i, i + 100);
             rev = await rpc("save_people", { changed: data, removed: gone }); calls++;
             Object.assign(sent.p, marks); gone.forEach(id => delete sent.p[id]); saveSent();
           }
           const news = JSON.stringify(newsList);
-          if (sent.news !== news) { await rpc("save_news", { items: newsList }); sent.news = news; calls++; rev++; }
+          if (sent.news !== news) { rev = await rpc("save_news", { box: await box(ck.fk, newsList, "news") }); sent.news = news; calls++; }
           if (calls && rev === before + calls) { sent.rev = rev; saveSent(); }
         }
         if (await rpc("get_rev") !== sent.rev) await pullTree();
@@ -1322,13 +1358,18 @@
         setCloudState(e.status === 0 ? "wait" : "err");
       }
     }
-    function dataBlob(u) { const b = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: "image/jpeg" }); }
+
     async function pullTree(force) {
-      const t = await rpc("get_tree"), next = cleanPeople(t.people) || {};
+      const t = await rpc("get_tree"), open = {}; let lost = 0;
+      await Promise.all(Object.entries(t.people).map(async ([id, x]) => {
+        try { open[id] = { ...(await unbox(ck.fk, x.pub, "p:" + id)), ...(x.priv && ck.ak ? await unbox(ck.ak, x.priv, "s:" + id) : {}) }; } catch { lost++; }
+      }));
+      if (lost) toast(`تعذر فتح ${lost} من السجلات`);
+      const next = cleanPeople(open) || {}; let news = []; try { if (t.news) news = await unbox(ck.fk, t.news, "news"); } catch {}
       // إن عدّل الأدمن شيئاً أثناء التحميل فالأولوية لتعديله، ويُرفع في الجولة التالية
       if (!force && !cloudMember && Object.keys(people).some(id => sent.p[id] !== mark(people[id]))) { cloudSoon(); return; }
       if (!cloudMember && Object.keys(people).length && !isDemo()) recordAudit("تحديث من الخادم", `${Object.keys(next).length} فرد`, structuredClone(people));
-      people = next; newsList = (Array.isArray(t.news) ? t.news : []).map(String);
+      people = next; newsList = (Array.isArray(news) ? news : []).map(String);
       breakCycles(); syncFamilyLinks();
       if (!people[focusId]) focusId = people[meId()] ? meId() : Object.keys(people)[0] || null;
       if (rootId && !people[rootId]) rootId = null;
@@ -1344,8 +1385,8 @@
         while (want.length && cs) {
           const id = want.shift();
           try {
-            const b = await (await cloudFetch(`/storage/v1/object/authenticated/photos/${id}`, { method: "GET", raw: true })).blob();
-            const u = await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); });
+            const b = new Uint8Array(await (await cloudFetch(`/storage/v1/object/authenticated/photos/${id}`, { method: "GET", raw: true })).arrayBuffer());
+            const u = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: enc8("f:" + id) }, ck.fk, b.slice(12)));
             if (PH_RE.test(u)) { if (cloudMember) photoCache[id] = u; else { storePhoto(id, u); sent.photos[id] = 1; } got++; }
           } catch {}
         }
@@ -1355,13 +1396,21 @@
     }
 
     // بعد الدخول: نسأل الخادم من أنا، ثم نفتح ما يحق لي
-    async function cloudStart(fresh) {
+    async function cloudStart(fresh, wrap) {
       const m = await rpc("my_status");
       if (m.status !== "active") {
         const msg = m.status === "pending" ? "طلبك بانتظار موافقة الأدمن." : m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "لا يوجد حساب عضو بهذه البيانات.";
         cloudKick(msg); throw new CloudError(403, msg);
       }
-      Object.assign(cs, { role: m.role, person: m.person_id, name: m.name }); saveCs();
+      if (m.role === "admin" && !m.pub_key) { gateMode = "e2e"; showGate("e2e"); return; } // أول مرة: إنشاء المفاتيح
+      if (wrap) {
+        try {
+          if (m.role === "admin") await openBundle(await unbox(wrap, m.priv_wrapped, "bundle"));
+          else { const k = await unbox(wrap, m.priv_wrapped, "mk"), g = await unseal(await privKey(k.priv), m.grant_box, "grant"); ck = { fk: await aesKey(unb64(g.fk)), person: g.person, name: g.name }; await keyStore("put", ck); }
+        } catch { cloudKick("تعذر فتح مفتاح التشفير بهذه الكلمة."); throw new CloudError(403, "تعذر فتح مفتاح التشفير بهذه الكلمة."); }
+      } else ck ||= await keyStore("get");
+      if (!ck || !ck.fk || (m.role === "admin" && !ck.ak)) { cloudKick("ادخل بكلمة المرور لفتح التشفير."); throw new CloudError(403, "ادخل بكلمة المرور لفتح التشفير."); }
+      Object.assign(cs, { role: m.role, person: ck.person || null, name: ck.name || "الأدمن" }); saveCs();
       cloudMember = m.role !== "admin"; cloudReady = false;
       session = { id: cloudMember ? "member" : "admin", role: cloudMember ? "viewer" : "admin" };
       document.body.classList.toggle("member", cloudMember);
@@ -1392,7 +1441,7 @@
     }
     async function cloudRecheck() { try { const m = await rpc("my_status"); if (m.status !== "active") cloudKick(m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "انتهت الجلسة. ادخل من جديد."); } catch {} }
     function cloudKick(msg) {
-      const was = cloudMember; clearTimeout(cloudTimer);
+      const was = cloudMember; clearTimeout(cloudTimer); ck = null; keyStore("del"); cloudAdmin = { members: [], invites: [], resets: [] };
       cs = null; saveCs(); cloudReady = false; session = null; currentRole = "viewer";
       if (was) { people = {}; newsList = []; Object.keys(photoCache).forEach(k => delete photoCache[k]); }
       cloudMember = false; document.body.classList.remove("member");
@@ -1409,63 +1458,145 @@
     async function cloudSubmit(e) {
       e.preventDefault();
       const v = id => document.getElementById(id).value, err = m => { document.getElementById("gErr").textContent = m; document.getElementById("gate").scrollTop = 0; };
-      const btn = e.target.querySelector("button.btn"), label = btn.textContent; err(""); btn.disabled = true; btn.textContent = "لحظة...";
+      const btn = e.target.querySelector("button.btn"), label = btn.textContent; err(""); btn.disabled = true; btn.textContent = "لحظة، جارٍ التشفير...";
       try {
+        const signIn = async (email, k) => { takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email, password: k.proof }, token: false }).catch(x => { throw x.status === 400 ? new CloudError(400, "بيانات الدخول غير صحيحة.") : x; })); };
         if (gateMode === "login") {
-          takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email: loginEmail(v("gPhone")), password: v("gPass") }, token: false }).catch(x => { throw x.status === 400 ? new CloudError(400, "بيانات الدخول غير صحيحة.") : x; }));
-          await cloudStart(true); return;
+          const l = await loginOf(v("gPhone")), k = await kdf(v("gPass"), l.id);
+          await signIn(l.email, k); cs.login = l.id; saveCs(); await cloudStart(true, k.wrap); return;
         }
         if (v("gPass") !== v("gPass2")) return err("كلمتا المرور غير متطابقتين.");
-        if (gateMode === "setup") {
-          await account({ action: "setup", code: v("gCode"), email: v("gEmail"), password: v("gPass") });
-          takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email: v("gEmail").trim().toLowerCase(), password: v("gPass") }, token: false }));
-          await cloudStart(true); return;
+        if (v("gPass").length < 10 && !["reg", "mforgot"].includes(gateMode)) return err("كلمة مرور الأدمن 10 أحرف على الأقل.");
+        if (v("gPass").length < 8) return err("كلمة المرور 8 أحرف على الأقل.");
+        if (gateMode === "e2e") {
+          const email = JSON.parse(new TextDecoder().decode(unb64(cs.access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))).email.toLowerCase(), k = await kdf(v("gPass"), email), pair = await newPair();
+          const bundle = { fk: b64(rnd(32)), ak: b64(rnd(32)), priv: pair.jwk, pub: pair.pub }, rec = await recoveryPack(bundle, email);
+          await cloudFetch("/auth/v1/user", { method: "PUT", body: { password: k.proof } }).catch(x => { if (!/same|different/i.test(x.message)) throw x; });
+          await rpc("set_admin_keys", { new_pub: pair.pub, wrapped: await box(k.wrap, bundle, "bundle"), rec_wrapped: rec.box, rec_hash: rec.hash });
+          sent = { p: {}, photos: {}, news: "", rev: -1 }; saveSent(); await signIn(email, k); cs.login = email; saveCs(); await openBundle(bundle);
+          showRecovery(rec.code); return;
         }
-        await account({ action: "register", code: v("gCode"), name: v("gName"), father: v("gFather"), grand: v("gGrand"), kind: v("gKind"), third: v("gThird"), phone: latinDigits(v("gPhone")), password: v("gPass") });
+        if (gateMode === "forgot") {
+          const email = v("gEmail").trim().toLowerCase(), old = await kdf(latinDigits(v("gRec")).toUpperCase().replace(/[^A-Z0-9]/g, ""), "recovery|" + email);
+          const r = await account({ action: "recover_start", email, proof: old.proof }), bundle = await unbox(old.wrap, r.box, "bundle"), k = await kdf(v("gPass"), email), rec = await recoveryPack(bundle, email);
+          await account({ action: "recover", email, proof: old.proof, password: k.proof, priv_wrapped: await box(k.wrap, bundle, "bundle"), recovery_wrapped: rec.box, recovery_hash: rec.hash });
+          await signIn(email, k); cs.login = email; saveCs(); await openBundle(bundle); showRecovery(rec.code); return;
+        }
+        if (gateMode === "mforgot") {
+          const l = await loginOf(v("gPhone")); if (l.id.includes("@")) return err("اكتب رقم الهاتف. إن كنت الأدمن فاختر «أنا الأدمن».");
+          const { pub_key } = await account({ action: "reset_start" }), k = await kdf(v("gPass"), l.id), pair = await newPair();
+          await account({ action: "reset_request", login: l.id, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"), sealed: await seal(pub_key, { proof: k.proof, pub: pair.pub }, "reset") });
+          try { localStorage.setItem("juzoor_reset_v44", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch { return err("تعذر حفظ الرمز على هذا الهاتف. أغلق وضع التصفح الخفي وحاول مجدداً."); }
+          renderGate("reset"); return;
+        }
+        const full = v("gCode").toUpperCase().replace(/[^A-Z0-9]/g, ""), code = full.slice(0, 10);
+        if (full.length !== 16) return err("رمز الدعوة 16 حرفاً ورقماً. انسخه كاملاً.");
+        const l = await loginOf(v("gPhone")), { pub_key } = await account({ action: "start", code });
+        if (await pubTag(pub_key) !== full.slice(10)) return err("رمز الدعوة لا يطابق مفتاح الأدمن. اطلب رمزاً جديداً.");
+        const k = await kdf(v("gPass"), l.id), pair = await newPair();
+        await account({ action: "register", code, login: l.id, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
+          sealed: await seal(pub_key, { name: v("gName").trim().slice(0, 100), father: v("gFather").trim().slice(0, 100), grand: v("gGrand").trim().slice(0, 100), kind: v("gKind"), third: v("gThird").trim().slice(0, 100), phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
         renderGate("sent");
       } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
       finally { btn.disabled = false; btn.textContent = label; }
     }
 
+    function showRecovery(code) {
+      document.getElementById("gateBody").innerHTML = `<div class="gate-brand"><div class="brand-logo">🔑</div><h1>رمز الاسترداد</h1><p>اكتبه على ورقة الآن</p></div><div class="gate-card"><p class="code" id="recShow" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:6px 0 14px;">${code}</p>
+        <div class="warn">هذا الرمز هو الطريق الوحيد لفتح الشجرة إذا نسيت كلمة المرور. لا يعرفه أحد غيرك، ولن يظهر مرة أخرى.</div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px;font-weight:700;min-height:44px;"><input type="checkbox" id="recOk" style="width:20px;height:20px;" onchange="document.getElementById('recGo').disabled=!this.checked" /> كتبته في مكان آمن خارج الهاتف</label>
+        <button class="btn btn-block" id="recGo" disabled onclick="cloudStart(true).catch(e=>toast(e.message))">متابعة</button></div>`;
+    }
+
     // لوحة الأدمن للحسابات
-    async function cloudLoadAdmin() { try { cloudAdmin = await rpc("list_admin"); updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
+    async function cloudLoadAdmin() { try { const r = await rpc("list_admin"); if (!ck || !ck.priv) return;
+      for (const m of r.members) if (m.sealed) try { m.info = await unseal(ck.priv, m.sealed, "apply"); } catch { m.info = null; }
+      for (const i of r.invites) try { i.label = await unbox(ck.ak, i.label, "label"); } catch { i.label = "دعوة"; }
+      r.resets = r.resets || []; cloudAdmin = r; updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
     async function cloudDo(fn, msg) { try { const r = await fn(); await cloudLoadAdmin(); if (msg) toast(msg); return r; } catch (e) { toast(e.message || "تعذر التنفيذ"); } }
     async function cloudInvite() {
       const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
-      const code = await cloudDo(() => rpc("create_invite", { label })); if (!code) return;
-      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:24px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button>`);
+      const raw = randomCode(10), done = await cloudDo(async () => { await rpc("create_invite", { hash: await shaHex(raw), label_box: await box(ck.ak, label, "label") }); return 1; }); if (!done) return;
+      const code = (raw + await pubTag(ck.pub)).match(/.{4}/g).join("-");
+      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button>`);
     }
     function cloudShareInvite(code) {
       const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح: ${location.origin + location.pathname}\n2) اختر «تسجيل جديد» واكتب الرمز: ${code}\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
       if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast("تم نسخ الدعوة"), () => prompt("انسخ:", txt)); else prompt("انسخ:", txt);
     }
-    function cloudRemove(id, pending) { const m = cloudAdmin.members.find(x => x.user_id === id); if (m && confirm(pending ? `رفض طلب «${m.name}»؟ سيحتاج إلى دعوة جديدة.` : `حذف حساب «${m.name}»؟ لن يُحذف من الشجرة.`)) cloudDo(() => account({ action: "delete_member", member: id }, true), "تم"); }
+    const memberName = m => m.info ? (people[m.info.person] ? people[m.info.person].name : m.info.name) : "حساب غير مقروء";
+    function cloudRemove(id, pending) { const m = cloudAdmin.members.find(x => x.user_id === id); if (m && confirm(pending ? `رفض طلب «${memberName(m)}»؟ سيحتاج إلى دعوة جديدة.` : `حذف حساب «${memberName(m)}»؟ لن يُحذف من الشجرة.`)) cloudDo(() => account({ action: "delete_member", member: id }, true), "تم"); }
+    // المقارنة بالشجرة تتم في هاتف الأدمن، فالخادم لا يعرف الأجوبة
+    let approvePick = {}, pickFor = null;
+    async function grantFor(pub, person, name) { return seal(pub, { fk: b64(new Uint8Array(await crypto.subtle.exportKey("raw", ck.fk))), person, name }, "grant"); }
+    function cloudApprove(id, person) {
+      const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info || !people[person]) return;
+      if (m.info.pub !== m.pub_key) return toast("مفتاح هذا الطلب لا يطابق صاحبه. ارفضه وأرسل دعوة جديدة.");
+      cloudDo(async () => { const { pub, ...info } = m.info; await rpc("approve_member", { member: id, box: await grantFor(m.pub_key, person, people[person].name), info: await seal(ck.pub, { ...info, person }, "apply") }); return 1; }, "تم فتح الحساب");
+    }
     async function cloudReset(id) {
-      const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !confirm(`إنشاء كلمة مرور جديدة لـ «${m.name}»؟ لن تعمل القديمة.`)) return;
-      const r = await cloudDo(() => account({ action: "reset_password", member: id }, true));
-      if (r) lockSheet("كلمة مرور مؤقتة", `<p class="hint">أرسلها إلى ${esc(m.name)} وحده، واطلب منه تغييرها من زر «عضو» أعلى الشاشة.</p><p class="code" style="text-align:center;font-size:21px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(r.password)}</p>`);
+      const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info || !confirm(`إنشاء كلمة مرور جديدة لـ «${memberName(m)}»؟ لن تعمل القديمة.`)) return;
+      const pw = randomCode(12).toLowerCase(), ok = await cloudDo(async () => {
+        const l = await loginOf(m.info.phone), k = await kdf(pw, l.id), pair = await newPair();
+        return account({ action: "reset_password", member: id, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"), grant_box: await grantFor(pair.pub, m.info.person, memberName(m)) }, true);
+      });
+      if (ok) lockSheet("كلمة مرور مؤقتة", `<p class="hint">أرسلها إلى ${esc(memberName(m))} وحده، واطلب منه تغييرها من زر «عضو» أعلى الشاشة.</p><p class="code" style="text-align:center;font-size:21px;letter-spacing:1px;user-select:all;margin:14px 0;">${pw}</p>`);
+    }
+    // نسيان كلمة مرور العضو: يختار كلمة جديدة في هاتفه، ويقرأ للأدمن رمزاً مشتقاً من مفتاحه الجديد.
+    // الرمز يمنع الغريب، ويكشف لو بدّل الخادم المفتاح في الطريق.
+    async function resetTag(pub) { const d = new Uint8Array(await stretch(pub, "juzoor-reset-v1", 300000)), abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; return [...d.slice(0, 8)].map(x => abc[x % 31]).join("").replace(/(.{4})/, "$1-"); }
+    function resetSaved() { try { const r = JSON.parse(localStorage.getItem("juzoor_reset_v44")); return r && Date.now() - r.t < 2592e5 ? String(r.c) : ""; } catch { return ""; } }
+    function cloudResetSheet(id) {
+      const m = cloudAdmin.members.find(x => x.user_id === id); if (!m) return;
+      lockSheet("نسي كلمة المرور", `<div class="warn">اتصل بـ «${esc(memberName(m))}»${m.info ? ` على رقمه <b dir="ltr">${esc(m.info.phone)}</b>` : ""}، وتأكد من صوته، واطلب منه الرمز الظاهر في هاتفه. لا تكتب رمزاً وصلك من رقم آخر.</div><form onsubmit="cloudResetOk(event,'${id}')"><div class="field"><label for="rsC">الرمز الذي قرأه لك (8 أحرف وأرقام)</label><input id="rsC" required dir="ltr" autocomplete="off" autocapitalize="characters" style="text-align:center;font-size:20px;letter-spacing:2px;" /></div><button class="btn btn-block">تحقق وافتح حسابه</button></form><button class="btn btn-danger btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudDo(()=>rpc('cancel_reset',{target:'${id}'}),'رُفض الطلب')">رفض الطلب</button>`);
+    }
+    async function cloudResetOk(e, id) {
+      e.preventDefault(); const btn = e.target.querySelector("button"), clean = t => latinDigits(t).toUpperCase().replace(/[^A-Z0-9]/g, ""), typed = clean(document.getElementById("rsC").value), m = cloudAdmin.members.find(x => x.user_id === id); btn.disabled = true;
+      try {
+        let hit = null, info = null;
+        for (const r of cloudAdmin.resets.filter(x => x.member === id)) if (clean(await resetTag(r.pub_key)) === typed) { hit = r; break; }
+        if (hit) try { info = await unseal(ck.priv, hit.sealed, "reset"); } catch {}
+        if (!hit || !info || info.pub !== hit.pub_key || !m || !m.info || !m.info.person) return toast("الرمز غير مطابق. لم يتغير شيء.");
+        const ok = await cloudDo(async () => { await account({ action: "reset_password", member: id, password: info.proof, pub_key: hit.pub_key, priv_wrapped: hit.priv_wrapped, grant_box: await grantFor(hit.pub_key, m.info.person, memberName(m)) }, true); return 1; }, "تم. يستطيع الدخول الآن بكلمته الجديدة");
+        if (ok) closeModal("lockModal");
+      } finally { btn.disabled = false; }
     }
     function cloudAccountSheet() {
-      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npA">كلمة مرور جديدة (8 أحرف على الأقل)</label><input id="npA" type="password" minlength="8" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
+      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npO">كلمة المرور الحالية</label><input id="npO" type="password" required autocomplete="current-password" /></div><div class="field"><label for="npA">كلمة مرور جديدة (10 أحرف على الأقل)</label><input id="npA" type="password" minlength="10" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
     }
     async function cloudNewPass(e) {
       e.preventDefault(); const a = document.getElementById("npA").value; if (a !== document.getElementById("npB").value) return toast("كلمتا المرور غير متطابقتين");
-      try { await cloudFetch("/auth/v1/user", { method: "PUT", body: { password: a } }); closeModal("lockModal"); toast("تم تغيير كلمة المرور"); } catch (x) { toast(x.status === 422 ? "اختر كلمة مرور مختلفة وأقوى" : x.message); }
+      if (a.length < 10) return toast("10 أحرف على الأقل");
+      const btn = e.target.querySelector("button"); btn.disabled = true;
+      try {
+        const m = await rpc("my_status"), ctx = cloudMember ? "mk" : "bundle", old = await kdf(document.getElementById("npO").value, cs.login); let inner;
+        try { inner = await unbox(old.wrap, m.priv_wrapped, ctx); } catch { return toast("كلمة المرور الحالية غير صحيحة"); }
+        const k = await kdf(a, cs.login);
+        await account({ action: "change_password", password: k.proof, priv_wrapped: await box(k.wrap, inner, ctx) }, true);
+        takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email: cs.login.includes("@") ? cs.login : `m${cs.login.slice(0, 48)}@members.juzoor.invalid`, password: k.proof }, token: false }));
+        closeModal("lockModal"); toast("تم تغيير كلمة المرور");
+      } catch (x) { toast(x.message || "تعذر التغيير"); } finally { btn.disabled = false; }
     }
     function cloudCardsHtml() {
       const day = t => new Date(t).toLocaleDateString("ar-EG", { day: "numeric", month: "long" }), M = cloudAdmin.members.filter(m => m.role !== "admin"), pend = M.filter(m => m.status === "pending"), rest = M.filter(m => m.status !== "pending");
       const ok = r => r === "ok" ? `<b class="ok">✓ مطابق</b>` : `<b class="unk">؟ غير مسجل في الشجرة</b>`, b = (t, js, c = "btn-soft") => `<button class="btn ${c}" style="padding:5px 10px;" onclick="${js}">${t}</button>`;
-      return `<div class="card"><h2>☁️ الشجرة المشتركة</h2><p>${cloudReady ? "كل ما تضيفه يُحفظ على الخادم ويراه الأعضاء الذين وافقت عليهم. لا يرون الهواتف ولا مصادر المعلومات ولا ميلاد من هم دون 18." : "بيانات هذا الهاتف لم تُرفع بعد."}</p>
+      return `<div class="card"><h2>☁️ الشجرة المشتركة</h2><p>${cloudReady ? "كل ما تضيفه، حتى الصور، يُقفل في هاتفك ثم يُحفظ، ولا يفتحه إلا من وافقت عليه. الخادم نفسه لا يستطيع قراءته. لا يرى الأعضاء الهواتف ولا مصادر المعلومات ولا ميلاد من هم دون 18." : "بيانات هذا الهاتف لم تُرفع بعد."}</p>
           ${cloudReady ? "" : `<button class="btn btn-block" style="margin-bottom:8px;" onclick="cloudStart(false)">رفع الشجرة الآن</button>`}
           <div class="row2">${b("تحديث الآن", "cloudSync();cloudLoadAdmin()")}${b("حسابي وكلمة المرور", "cloudAccountSheet()")}</div>
           <p style="margin:10px 0 0;">الصندوق وطلبات المساعدة والاقتراحات ما زالت في هاتفك وحدك، ولا تظهر للأعضاء.</p></div>
-        ${pend.length ? `<div class="card"><h2>🙋 طلبات تسجيل (${pend.length})</h2>${pend.map(m => { const a = m.answers || {}; return `<div class="req-card"><h3>${esc(people[m.person_id] ? getLineageString(m.person_id) : m.name)}</h3><p style="margin-bottom:4px;">📞 <bdi dir="ltr">${esc(m.phone)}</bdi> • دعوة: ${esc(m.invite_label)}</p>
-          <div class="ans"><span>الأب: ${esc(a.father)}</span>${ok("ok")}</div><div class="ans"><span>الجد: ${esc(a.grand)}</span>${ok(a.grandOk)}</div><div class="ans"><span>${a.kind === "brother" ? "الأخ" : a.kind === "gmom" ? "الجدة" : "الأخت"}: ${esc(a.third)}</span>${ok(a.thirdOk)}</div>
-          ${a.many ? `<p style="margin:4px 0;">تنبيه: أكثر من شخص يطابق هذه الإجابات. تأكد من هويته.</p>` : ""}<div class="row2" style="margin-top:8px;">${b("✓ موافقة", `cloudDo(()=>rpc('set_member',{member:'${m.user_id}',new_role:'viewer',new_status:'active'}),'تم فتح الحساب')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div></div>`; }).join("")}</div>` : ""}
+        ${pend.length ? `<div class="card"><h2>🙋 طلبات تسجيل (${pend.length})</h2>${pend.map(m => {
+          const a = m.info; if (!a) return `<div class="req-card"><h3>طلب غير مقروء</h3>${b("حذف", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div>`;
+          const hit = matchAnswers(a), person = people[approvePick[m.user_id]] ? approvePick[m.user_id] : hit && hit.id, taken = person && M.some(x => x !== m && x.info && x.info.person === person);
+          const res = k => hit ? ok(k) : `<b style="color:var(--danger);">؟</b>`;
+          return `<div class="req-card"><h3>${person ? esc(getLineageString(person)) : esc(a.name)}</h3><p style="margin-bottom:4px;">📞 <bdi dir="ltr">${esc(a.phone)}</bdi></p>
+          <div class="ans"><span>الاسم: ${esc(a.name)}، الأب: ${esc(a.father)}</span>${res("ok")}</div><div class="ans"><span>الجد: ${esc(a.grand)}</span>${res(hit && hit.grand)}</div><div class="ans"><span>${a.kind === "brother" ? "الأخ" : a.kind === "gmom" ? "الجدة" : "الأخت"}: ${esc(a.third)}</span>${res(hit && hit.third)}</div>
+          ${hit ? "" : `<p style="margin:4px 0;color:var(--danger);font-weight:700;">الأجوبة لا تطابق الشجرة. لا توافق إلا إذا تأكدت بنفسك من صاحبها.</p>`}${hit && hit.many ? `<p style="margin:4px 0;">أكثر من شخص يطابق هذه الأجوبة. تأكد من هويته.</p>` : ""}${taken ? `<p style="margin:4px 0;color:var(--danger);font-weight:700;">لهذا الشخص حساب آخر.</p>` : ""}
+          <div class="row2" style="margin-top:8px;">${person ? b("✓ موافقة", `cloudApprove('${m.user_id}','${person}')`, "btn-success") : b("تحديد الشخص", `pickFor='${m.user_id}';openPicker('apId',null,'من هو في الشجرة؟')`)}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div></div>`; }).join("")}<input type="hidden" id="apId" /></div>` : ""}
+        ${(L => L.length ? `<div class="card"><h2>🔑 نسوا كلمة المرور (${L.length})</h2>${L.map(m => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(memberName(m))}</strong><span>ينتظر موافقتك</span></div>${b("تحقق", `cloudResetSheet('${m.user_id}')`, "btn-success")}</div>`).join("")}</div>` : "")(rest.filter(m => cloudAdmin.resets.some(x => x.member === m.user_id)))}
         <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" /><button class="btn" style="white-space:nowrap;" onclick="cloudInvite()">إنشاء رمز</button></div>
           ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
-        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2>${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info"><strong>${esc(m.name)}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}</span></div>
-          ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_member',{member:'${m.user_id}',new_role:'viewer',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
+        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2>${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info"><strong>${esc(memberName(m))}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}</span></div>
+          ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_status',{member:'${m.user_id}',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
     }
     if (cloudOn) {
       const tick = () => { if (!document.hidden && cs && cloudReady) { cloudSync(); if (!cloudMember) cloudLoadAdmin(); } };
@@ -1568,7 +1699,7 @@
       renderGate();
     }
     function renderGate(done = "") {
-      if (cloudOn && !["login", "reg", "setup"].includes(gateMode)) gateMode = "login";
+      if (cloudOn && !["login", "reg", "forgot", "mforgot", "e2e"].includes(gateMode)) gateMode = "login";
       const field = (id, label, extra = "") => `<div class="field"><label for="${id}">${label}</label><input id="${id}" required ${extra} /></div>`;
       const ltr = 'dir="ltr" style="text-align:right;" autocapitalize="none"';
       const admin = `${auth.adminId ? field("gId", "الإيميل أو رقم الهاتف", `autocomplete="username" ${ltr}`) : ""}${field("gPass", "كلمة المرور", 'type="password" autocomplete="current-password"')}<button class="btn btn-block">دخول</button>
@@ -1589,18 +1720,22 @@
         ${field("gPass2", "أعد كتابة كلمة المرور", 'type="password" autocomplete="new-password"')}
         <button class="btn btn-block">إرسال طلب التسجيل</button>
         <p class="hint" style="margin-top:10px;">لا يُفتح الحساب إلا بعد موافقة الأدمن.</p>`;
-      const adminSide = ["admin", "forgot"].includes(gateMode);
-      const setup = `<p class="hint" style="margin-bottom:12px;">لصاحب التطبيق فقط، مرة واحدة.</p>${field("gCode", "رمز التفعيل", `autocomplete="off" ${ltr}`)}${field("gEmail", "إيميلك", `type="email" autocomplete="username" ${ltr}`)}
-        ${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إنشاء حساب الأدمن</button>`;
-      const tabs = adminSide || gateMode === "setup" ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
+      const adminSide = ["admin", "forgot", "mforgot"].includes(gateMode);
+      const pass2 = `${field("gPass", "كلمة مرور جديدة (10 أحرف على الأقل)", 'type="password" minlength="10" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}`;
+      const e2e = `<h2 style="margin-top:0;">تفعيل التشفير</h2><p class="hint" style="margin-bottom:12px;">اختر كلمة مرور قوية. ستُقفل بها الشجرة في هاتفك قبل أن تُرسل، ولن يعرفها الخادم. يمكنك إعادة كتابة كلمتك الحالية إن كانت قوية.</p>${pass2}<button class="btn btn-block">تفعيل التشفير</button>`;
+      const who = `<div class="seg"><button type="button" class="${gateMode === "mforgot" ? "active" : ""}" onclick="gateMode='mforgot';renderGate()">أنا عضو</button><button type="button" class="${gateMode === "forgot" ? "active" : ""}" onclick="gateMode='forgot';renderGate()">أنا الأدمن</button></div>`;
+      const last = gateMode === "mforgot" ? resetSaved() : "";
+      const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك", `inputmode="tel" autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
+      const cloudForgot = `<p class="hint" style="margin-bottom:12px;">اكتب رمز الاسترداد الذي حفظته على الورقة.</p>${field("gEmail", "إيميل الأدمن", `type="email" autocomplete="username" ${ltr}`)}${field("gRec", "رمز الاسترداد", `autocomplete="off" ${ltr}`)}${pass2}<button class="btn btn-block">تغيير ودخول</button>`;
+      const tabs = adminSide || gateMode === "e2e" ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
       document.getElementById("gateBody").innerHTML = `
-        <div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${gateMode === "admin" ? "دخول الأدمن" : gateMode === "forgot" ? "استعادة حساب الأدمن" : "خاص بأفراد العائلة"}</p></div>
+        <div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${gateMode === "admin" ? "دخول الأدمن" : ["forgot", "mforgot"].includes(gateMode) ? "نسيت كلمة المرور" : "خاص بأفراد العائلة"}</p></div>
         <div class="gate-card">
-          ${done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">بعد الموافقة ادخل برقم هاتفك وكلمة مرورك.</p></div>` : `${tabs}
-          <form onsubmit="${cloudOn ? "cloudSubmit" : "gateSubmit"}(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "forgot" ? forgot : gateMode === "setup" ? setup : gateMode === "login" ? login : reg}</form>`}
+          ${done === "reset" ? `<div class="gate-ok"><div>📞</div><h2>اتصل بالأدمن الآن</h2><p class="hint">اقرأ له هذا الرمز في مكالمة. بعد موافقته ادخل بكلمة مرورك الجديدة.</p><p class="code" id="rstCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(resetSaved())}</p><p class="hint">الطلب صالح 3 أيام. إن كان رقمك غير مسجل فلن يظهر الطلب عند الأدمن.</p></div>` : done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">بعد الموافقة ادخل برقم هاتفك وكلمة مرورك.</p></div>` : `${cloudOn && ["forgot", "mforgot"].includes(gateMode) ? who : tabs}
+          <form onsubmit="${cloudOn ? "cloudSubmit" : "gateSubmit"}(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "e2e" ? e2e : gateMode === "mforgot" ? mforgot : gateMode === "forgot" ? (cloudOn ? cloudForgot : forgot) : gateMode === "login" ? login : reg}</form>`}
           ${gatePreview ? `<button class="gate-link" onclick="closePreview()">إنهاء التجربة والعودة إلى الإدارة</button>`
-            : done || adminSide || gateMode === "setup" ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
-            : cloudOn ? `<button class="gate-link" onclick="gateMode='setup';renderGate()">تفعيل حساب الأدمن أول مرة</button>` : `<button class="gate-link" onclick="gateMode='admin';renderGate()">دخول الأدمن</button>`}
+            : gateMode === "e2e" ? "" : done || adminSide ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
+            : cloudOn ? `<button class="gate-link" onclick="gateMode='mforgot';renderGate()">نسيت كلمة المرور؟</button>` : `<button class="gate-link" onclick="gateMode='admin';renderGate()">دخول الأدمن</button>`}
         </div>`;
       document.getElementById("gate").scrollTop = 0;
     }
@@ -1685,10 +1820,10 @@
       const row = (ok, t, d) => `<div class="sec-row ${ok ? "ok" : ""}"><span>${ok ? "✓" : "!"}</span><div><b>${t}</b>${d}</div></div>`;
       return `<div class="card"><h2>🛡️ فحص الأمان</h2>
         ${cloudOn ? row(true, "اتصال بخادمك وحده", "المتصفح يمنع التطبيق من الاتصال بأي موقع آخر.") : row(true, "لا اتصال بالخارج", "المتصفح يمنع التطبيق من إرسال بياناتك إلى أي موقع.")}
-        ${cloudOn ? row(true, "الدخول بحساب", "لا تظهر الشجرة لأحد قبل الدخول وموافقتك.") : row(auth.enabled, "شاشة الدخول", auth.enabled ? `مفعّلة، وتُقفل بعد ${IDLE_MIN} دقائق دون استخدام.` : "معطلة. فعّلها من بطاقة الدخول والتسجيل.")}
+        ${cloudOn ? row(Boolean(ck), "تشفير من طرف إلى طرف", "الأسماء والصور تُقفل في هاتفك. لا يقرأها الخادم ولا من يديره.") : row(auth.enabled, "شاشة الدخول", auth.enabled ? `مفعّلة، وتُقفل بعد ${IDLE_MIN} دقائق دون استخدام.` : "معطلة. فعّلها من بطاقة الدخول والتسجيل.")}
         ${row(fresh, "نسخة احتياطية حديثة", fresh ? "محفوظة خلال آخر 14 يوماً." : "احفظ نسخة مقفلة اليوم.")}
         ${row(web, "طريقة الفتح", web ? "رابط ويب مشفر." : "ملف محلي، وقد يفقد المتصفح بياناته. رابط الويب أكثر ثباتاً.")}
-        <p style="margin:10px 0 0;">فعّل أيضاً قفل الشاشة على هاتفك، فالبيانات داخل الهاتف نفسه غير مشفرة من التطبيق.</p></div>`;
+        <p style="margin:10px 0 0;">فعّل أيضاً قفل الشاشة على هاتفك، فنسخة الشجرة داخل هاتفك أنت غير مقفلة ليعمل التطبيق دون إنترنت.</p></div>`;
     }
     function closePreview() {
       gatePreview = false;
@@ -2380,7 +2515,7 @@
 
     function updatePendingDot() {
       const unreadSugs = suggestionsList.filter(s => !s.reviewed).length;
-      const total = requests.length + unreadSugs + (cloudOn ? cloudAdmin.members : auth.accounts).filter(a => a.status === "pending").length + fundPending().length + aidPending();
+      const total = requests.length + unreadSugs + (cloudOn ? cloudAdmin.members : auth.accounts).filter(a => a.status === "pending").length + (cloudOn ? new Set(cloudAdmin.resets.map(x => x.member)).size : 0) + fundPending().length + aidPending();
       const d = document.getElementById("pendingDot");
       d.textContent = total;
       d.classList.toggle("show", currentRole === "admin" && total > 0);
@@ -3651,6 +3786,7 @@
         updatePickerBtn(t, val, t.startsWith("rel") ? "— اختر الشخص —" : "— غير محدد —");
         if (t === "meId") setMe(val);
         if (t === "careId") careAdd(val);
+        if (t === "apId" && people[val]) { approvePick[pickFor] = val; renderAdmin(); }
       }
       closeModal("pickerModal");
     }
@@ -4339,7 +4475,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 42, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 44, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
@@ -4442,7 +4578,7 @@
         cloudStart(false).catch(e => {
           if (!cs) return; // انتهت الجلسة وظهرت شاشة الدخول
           if (cs.role === "admin") { // دون إنترنت يعمل الأدمن على نسخة هاتفه، وتُرفع لاحقاً
-            session = { id: "admin", role: "admin" }; people = cleanPeople(loadJson(STORE_KEY)) || {}; cloudReady = sent.rev >= 0; showCloudApp(false); setCloudState("wait");
+            session = { id: "admin", role: "admin" }; people = cleanPeople(loadJson(STORE_KEY)) || {}; cloudReady = sent.rev >= 0; keyStore("get").then(k => { ck = k || ck; }); showCloudApp(false); setCloudState("wait");
           } else document.getElementById("gateBody").innerHTML = `<div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${esc(e.message)}</p></div><button class="btn btn-gold btn-block" onclick="location.reload()">إعادة المحاولة</button>`;
         });
         return;
