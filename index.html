@@ -1435,7 +1435,7 @@
     async function cloudStart(fresh, wrap) {
       const m = await rpc("my_status");
       if (m.status !== "active") {
-        const msg = m.status === "pending" ? "طلبك بانتظار موافقة الأدمن." : m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "لا يوجد حساب عضو بهذه البيانات.";
+        const msg = m.status === "pending" ? "طلبك بانتظار موافقة الأدمن." + (joinSaved() ? ` رمز التحقق الذي تقرؤه له: ${joinSaved()}` : "") : m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "لا يوجد حساب عضو بهذه البيانات.";
         cloudKick(msg); throw new CloudError(403, msg);
       }
       if (m.role === "admin" && !m.pub_key) { gateMode = "e2e"; showGate("e2e"); return; } // أول مرة: إنشاء المفاتيح
@@ -1502,8 +1502,7 @@
           cs.login = l.id; saveCs(); await cloudStart(true, k.wrap); return;
         }
         if (v("gPass") !== v("gPass2")) return err("كلمتا المرور غير متطابقتين.");
-        if (v("gPass").length < 10 && !["reg", "mforgot"].includes(gateMode)) return err("كلمة مرور الأدمن 10 أحرف على الأقل.");
-        if (v("gPass").length < 8) return err("كلمة المرور 8 أحرف على الأقل.");
+        if (v("gPass").length < 10) return err("كلمة المرور 10 أحرف على الأقل.");
         if (gateMode === "e2e") {
           const email = JSON.parse(new TextDecoder().decode(unb64(cs.access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))).email.toLowerCase(), k = await kdf(v("gPass"), email), pair = await newPair();
           const bundle = { fk: b64(rnd(32)), ak: b64(rnd(32)), priv: pair.jwk, pub: pair.pub }, rec = await recoveryPack(bundle, email);
@@ -1526,14 +1525,17 @@
           renderGate("reset"); return;
         }
         if (!okMail(v("gMail").trim())) return err("الإيميل غير صحيح.");
+        const way = v("gIn"), name1 = v("gName").trim().slice(0, 60); if (!WAYS[way] || !v("gSex")) return err("اختر النوع وصلتك بالعائلة.");
+        const chain = WAYS[way].q.map((t, i) => t ? v("gQ" + i).trim().slice(0, 60) : name1); if (chain.some(x => normalizeName(x).length < 2)) return err("أكمل أسئلة العائلة.");
         const full = v("gCode").toUpperCase().replace(/[^A-Z0-9]/g, ""), code = full.slice(0, 10);
         if (full.length !== 16) return err("رمز الدعوة 16 حرفاً ورقماً. انسخه كاملاً.");
         const aliases = [(await loginOf(v("gPhone").replace(/@/g, ""))).id, await mailAlias(v("gMail"))], l = acctOf(hex(rnd(32))), { pub_key } = await account({ action: "start", code });
         if (await pubTag(pub_key) !== full.slice(10)) return err("رمز الدعوة لا يطابق مفتاح الأدمن. اطلب رمزاً جديداً.");
         const k = await kdf(v("gPass"), l.id), pair = await newPair();
         await account({ action: "register", code, login: l.id, aliases, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
-          sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), rel: v("gIn") === "no" ? v("gRel").trim().slice(0, 150) || "لم يذكر" : "", name: v("gName").trim().slice(0, 100), father: v("gFather").trim().slice(0, 100), grand: v("gGrand").trim().slice(0, 100), kind: v("gKind"), third: v("gThird").trim().slice(0, 100), phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
-        renderGate("sent");
+          sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), way, chain, sex: v("gSex") === "F" ? "F" : "M", inv: await shaHex(code), rel: wayText(way, chain, v("gSex")), name: name1, phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
+        try { localStorage.setItem("juzoor_join_v52", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch {}
+        joinCode = await resetTag(pair.pub); renderGate("sent");
       } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
       finally { btn.disabled = false; btn.textContent = label; }
     }
@@ -1664,21 +1666,22 @@
     // لوحة الأدمن للحسابات
     async function cloudLoadAdmin() { try { const r = await rpc("list_admin"); if (!ck || !ck.priv) return;
       for (const m of r.members) if (m.sealed) try { const own = m.sealed.split(".").length === 3; m.info = own ? await unbox(ck.ak, m.sealed, "member|" + m.user_id) : await unseal(ck.priv, m.sealed, "apply"); m.trusted = own && m.info.pub === m.pub_key; } catch { m.info = null; }
-      for (const i of r.invites) try { i.label = await unbox(ck.ak, i.label, "label"); } catch { i.label = "دعوة"; }
+      for (const i of [...r.invites, ...(r.used ||= [])]) try { const x = await unbox(ck.ak, i.label, "label"); i.label = x.n || String(x); i.phone = x.p || ""; } catch { i.label = "دعوة"; }
       r.resets = r.resets || []; r.loaded = true; cloudAdmin = r; await readInbox(r.inbox || []); cloudSoon(); updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
     async function cloudDo(fn, msg) { try { const r = await fn(); await cloudLoadAdmin(); if (msg) toast(msg); return r; } catch (e) { toast(e.message || "تعذر التنفيذ"); } }
     async function cloudInvite() {
       const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
-      const raw = randomCode(10), done = await cloudDo(async () => { await rpc("create_invite", { hash: await shaHex(raw), label_box: await box(ck.ak, label, "label") }); return 1; }); if (!done) return;
+      const ph = normPhone(document.getElementById("invPhone").value); if (ph.replace("+", "").length < 8) return toast("اكتب رقم هاتف المدعو كاملاً");
+      const raw = randomCode(10), done = await cloudDo(async () => { await rpc("create_invite", { hash: await shaHex(raw), label_box: await box(ck.ak, { n: label, p: ph }, "label") }); return 1; }); if (!done) return;
       const code = (raw + await pubTag(ck.pub)).match(/.{4}/g).join("-");
-      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button><button class="btn btn-soft btn-block" id="copyCode" style="margin-top:8px;" onclick="copyInvite('${esc(code)}')">نسخ الرمز فقط</button>`);
+      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال يومين، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button><button class="btn btn-soft btn-block" id="copyCode" style="margin-top:8px;" onclick="copyInvite('${esc(code)}')">نسخ الرمز فقط</button>`);
     }
     function copyInvite(code) {
       const manual = () => prompt("انسخ الرمز:", code);
       if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => { toast("تم نسخ الرمز"); const b = document.getElementById("copyCode"); if (b) b.textContent = "✓ تم النسخ"; }, manual); else manual();
     }
     function cloudShareInvite(code) {
-      const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح الرابط: ${location.origin + location.pathname}#i=${code}\n2) اكتب اسمك ورقم هاتفك وإيميلك وكلمة مرور تختارها\n3) انتظر موافقتي، ثم ادخل برقمك أو إيميلك\n(إن لم يظهر الرمز وحده فاكتبه: ${code})\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
+      const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح الرابط: ${location.origin + location.pathname}#i=${code}\n2) اكتب اسمك ورقم هاتفك وإيميلك وكلمة مرور تختارها\n3) انتظر موافقتي، ثم ادخل برقمك أو إيميلك\n(إن لم يظهر الرمز وحده فاكتبه: ${code})\nالرمز لك وحدك، ويعمل مرة واحدة خلال يومين.`;
       if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast("تم نسخ الدعوة"), () => prompt("انسخ:", txt)); else prompt("انسخ:", txt);
     }
     const memberName = m => m.info ? (people[m.info.person] ? people[m.info.person].name : m.info.name) : "حساب غير مقروء";
@@ -1695,13 +1698,61 @@
       const link = (id, href, t, c) => `<a id="${id}" class="btn ${c} btn-block" style="text-decoration:none;margin-top:8px;" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${t}</a>`;
       lockSheet("أخبره بالقبول", `<p class="hint">حساب «${esc(memberName(m))}» مفتوح. الرسالة جاهزة، اضغط الزر ثم «إرسال».</p>${mail ? `<p style="text-align:center;font-weight:700;margin:6px 0;"><bdi dir="ltr">${esc(mail)}</bdi></p>` + link("tellMail", `mailto:${mail}?subject=${encodeURIComponent("تم قبول حسابك في جذور")}&body=${encodeURIComponent(txt.replace(/\n/g, "\r\n"))}`, "✉️ إرسال الإيميل", "") : `<div class="warn">لم يكتب إيميلاً صحيحاً.</div>`}${wa ? link("tellWa", `https://wa.me/${wa}?text=${encodeURIComponent(txt)}`, "إرسال بواتساب", "btn-soft") : ""}`);
     }
+    function wayText(way, c, sex) { const f = sex === "F"; return way === "mother" ? `${f ? "ابنة" : "ابن"} ${c[0]} بنت ${c[1]}` : way === "spouse" ? `${f ? "زوجة" : "زوج"} ${c[0]}` : ""; }
+    // نبحث عن السلسلة في الشجرة. ok مطابق، unk غير مسجل بعد، bad مخالف لما في الشجرة
+    function checkChain(way, chain) {
+      let best = null, ties = 0;
+      const n = chain.length, dad = p => p && people[p.father];
+      for (let d = 0; d < n; d++) for (const p of Object.values(people)) {
+        if (!sameName(chain[d], p.name) || (d > 0 && p.gender === "F") || (way === "self" && d === 0 && isDeceased(p)) || (way === "mother" && d === 0 && p.gender !== "F")) continue;
+        const ids = Array(n).fill(null), st = Array(n).fill("unk"); let cur = p, bad = 0; ids[d] = p.id; st[d] = "ok";
+        for (let i = d + 1; i < n; i++) { cur = dad(cur); if (!cur) break; if (sameName(chain[i], cur.name)) { ids[i] = cur.id; st[i] = "ok"; } else { st[i] = "bad"; bad = i; break; } }
+        if (bad === d + 1) continue; // اسم الأب مختلف: شخص آخر يحمل الاسم نفسه
+        const score = st.filter(x => x === "ok").length * 10 - (bad ? 5 : 0) - d;
+        if (!best || score > best.score) { best = { ids, st, score }; ties = 1; } else if (score === best.score) ties++;
+      }
+      return best ? { ...best, many: ties > 1 } : { ids: Array(n).fill(null), st: Array(n).fill("unk"), score: 0, many: false };
+    }
+    function checkJoin(a) {
+      const w = WAYS[a.way], c = Array.isArray(a.chain) ? a.chain.map(x => String(x || "").slice(0, 60)) : []; if (!w || c.length !== w.q.length) return null;
+      const r = checkChain(a.way, c), base = people[r.ids[0]], kin = !base ? [] : a.way === "mother" ? (base.children || []) : a.way === "spouse" ? (base.spouses || []) : [];
+      const me = a.way === "self" ? r.ids[0] : kin.find(x => people[x] && !isDeceased(people[x]) && sameName(a.name, people[x].name)) || null;
+      const bad = r.st.includes("bad"), miss = [];
+      if (!bad && !r.many) { for (let i = c.length - 1; i >= (a.way === "self" ? 1 : 0); i--) if (!r.ids[i]) miss.push({ role: w.r[i], name: c[i] }); if (!me) miss.push({ role: "العضو", name: a.name }); }
+      return { ...r, chain: c, me, bad, miss, roles: w.r, twin: miss.some(x => Object.values(people).some(p => sameName(x.name, p.name))) };
+    }
+    // إضافة الناقص من أجوبة العضو: من الأعلى إلى الأسفل، ثم العضو نفسه
+    function completeFrom(a, r) {
+      const before = structuredClone(people), ids = r.ids.slice(), sex = a.sex === "F" ? "F" : "M", mk = (name, gender, x = {}) => applyPerson(null, { name, gender, birth: "", death: "", place: "", note: "", father: null, mother: null, spouses: [], ...x });
+      for (let i = r.chain.length - 1; i >= 0; i--) {
+        const g = i > 0 ? "M" : a.way === "self" ? sex : a.way === "mother" ? "F" : sex === "F" ? "M" : "F", up = ids[i + 1] || null;
+        if (!ids[i]) ids[i] = mk(r.chain[i], g, { father: up }); else if (up && !people[people[ids[i]].father] && !wouldCycle(ids[i], up)) linkParent(ids[i], "father", up);
+      }
+      const me = a.way === "self" ? ids[0] : r.me || (a.way === "mother" ? mk(a.name, sex, { mother: ids[0] }) : mk(a.name, sex, { spouses: [ids[0]] }));
+      recordAudit("إضافة من طلب تسجيل", a.name, before); saveAll(); renderAll(); return me;
+    }
+    // لا يُفتح أي حساب جديد قبل أن يقرأ صاحبه رمز التحقق بصوته
+    function cloudJoinSheet(id, person) {
+      const m = cloudAdmin.members.find(x => x.user_id === id), a = m.info, r = !people[approvePick[id]] ? checkJoin(a) : null, inv = cloudAdmin.used.find(x => x.hash === a.inv), call = inv && inv.phone || a.phone;
+      lockSheet("تحقق قبل القبول", `<div class="warn">اتصل بـ «${esc(a.name)}» على <a href="tel:${esc(call)}" style="font-weight:800;color:inherit;"><bdi dir="ltr">${esc(call)}</bdi></a>، وتأكد من صوته، واطلب منه الرمز الظاهر في هاتفه.</div>
+        <form onsubmit="cloudJoinOk(event,'${id}','${person || ""}')"><div class="field"><label for="jnC">الرمز الذي قرأه لك (8 أحرف وأرقام)</label><input id="jnC" required dir="ltr" autocomplete="off" autocapitalize="characters" style="text-align:center;font-size:20px;letter-spacing:2px;" /></div>
+        ${r && r.miss.length ? `<label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.8;margin-bottom:12px;"><input type="checkbox" id="jnAdd" ${r.twin ? "" : "checked"} style="width:22px;height:22px;flex-shrink:0;margin-top:2px;" /><span><b>أضف الناقص إلى الشجرة:</b><br/>${r.miss.map(x => `${esc(x.name)} (${x.role})`).join("، ")}${r.twin ? `<br/><span style="color:var(--danger);font-weight:700;">في الشجرة شخص يحمل اسماً من هذه. تأكد أنه ليس الشخص نفسه.</span>` : ""}</span></label>` : ""}
+        <button class="btn btn-block">تحقق واقبل</button></form>`);
+    }
+    async function cloudJoinOk(e, id, person) {
+      e.preventDefault(); const btn = e.target.querySelector("button"), clean = t => latinDigits(t).toUpperCase().replace(/[^A-Z0-9]/g, ""), m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info) return; btn.disabled = true;
+      try {
+        if (m.info.pub !== m.pub_key || clean(await resetTag(m.info.pub)) !== clean(document.getElementById("jnC").value)) return toast("الرمز غير مطابق. لم يُفتح الحساب.");
+        const add = document.getElementById("jnAdd"), r = add && add.checked ? checkJoin(m.info) : null;
+        const who = r && r.miss.length ? completeFrom(m.info, r) : person; closeModal("lockModal"); cloudApprove(id, who, true);
+      } finally { btn.disabled = false; }
+    }
     const memberInfo = (id, info) => box(ck.ak, info, "member|" + id);
     // person فارغ: عضو في التطبيق دون أن يكون فرداً في الشجرة
-    function cloudApprove(id, person = "") {
+    function cloudApprove(id, person = "", checked = false) {
       const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info || (person && !people[person])) return;
       if (m.status === "active" ? !m.trusted : m.info.pub !== m.pub_key) return toast("مفتاح هذا الحساب لا يطابق صاحبه. احذفه وأرسل دعوة جديدة.");
-      const rel = m.info.rel ? ` (${m.info.rel})` : "";
-      if (!person && !confirm(`قبول «${m.info.name}»${rel} دون ربطه بالشجرة؟ سيرى الشجرة والصور مثل باقي الأعضاء. هل تأكدت من هويته؟`)) return;
+      if (m.status === "pending" && !checked) return cloudJoinSheet(id, person);
       const name = person ? people[person].name : m.info.name;
       const first = m.status === "pending";
       cloudDo(async () => { await rpc("approve_member", { member: id, box: await grantFor(m.pub_key, person || null, name), info: await memberInfo(id, { ...m.info, person: person || null }) }); return 1; }, m.status === "active" ? "تم الربط. يظهر له بعد دخوله التالي" : "تم فتح الحساب").then(ok => { if (ok && first) cloudTell(id); });
@@ -1721,6 +1772,8 @@
     // نسيان كلمة مرور العضو: يختار كلمة جديدة في هاتفه، ويقرأ للأدمن رمزاً مشتقاً من مفتاحه الجديد.
     // الرمز يمنع الغريب، ويكشف لو بدّل الخادم المفتاح في الطريق.
     async function resetTag(pub) { const d = new Uint8Array(await stretch(pub, "juzoor-reset-v1", 300000)), abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; return [...d.slice(0, 8)].map(x => abc[x % 31]).join("").replace(/(.{4})/, "$1-"); }
+    let joinCode = "";
+    function joinSaved() { if (joinCode) return joinCode; try { const r = JSON.parse(localStorage.getItem("juzoor_join_v52")); return r ? String(r.c) : ""; } catch { return ""; } }
     function resetSaved() { try { const r = JSON.parse(localStorage.getItem("juzoor_reset_v44")); return r && Date.now() - r.t < 2592e5 ? String(r.c) : ""; } catch { return ""; } }
     function cloudResetSheet(id) {
       const m = cloudAdmin.members.find(x => x.user_id === id); if (!m) return;
@@ -1771,15 +1824,16 @@
           <p style="margin:10px 0 0;">يرى الأعضاء الصندوق والمساعدة أيضاً، دون أسماء المساهمين أو أصحاب الطلبات. ويستطيعون اقتراح إضافة أو تعديل، ولا يظهر شيء قبل موافقتك. ما يرسلونه يصلك عندما تفتح التطبيق.</p></div>
         ${pend.length ? `<div class="card"><h2>🙋 طلبات تسجيل (${pend.length})</h2>${pend.map(m => {
           const a = m.info; if (!a) return `<div class="req-card"><h3>طلب غير مقروء</h3>${b("حذف", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div>`;
-          const hit = a.rel ? null : matchAnswers(a), person = people[approvePick[m.user_id]] ? approvePick[m.user_id] : hit && hit.id, taken = person && M.some(x => x !== m && x.info && x.info.person === person);
-          const res = k => hit ? ok(k) : `<b style="color:var(--danger);">؟</b>`;
+          const r = checkJoin(a), person = people[approvePick[m.user_id]] ? approvePick[m.user_id] : r && !r.bad && !r.many && r.me, taken = person && M.some(x => x !== m && x.info && x.info.person === person);
+          const inv = cloudAdmin.used.find(x => x.hash === a.inv), last8 = v => String(v || "").replace(/\D/g, "").slice(-8), res = k => k === "bad" ? `<b style="color:var(--danger);">✕ مخالف للشجرة</b>` : ok(k), red = t => `<p style="margin:4px 0;color:var(--danger);font-weight:700;">${t}</p>`;
           return `<div class="req-card"><h3>${person ? esc(getLineageString(person)) : esc(a.name)}</h3>${contactHtml(m)}
-          ${a.rel ? `<p style="margin:4px 0;">يقول إنه غير موجود في الشجرة.<br>صلته بالعائلة: <b>${esc(a.rel)}</b></p>` : `<div class="ans"><span>الاسم: ${esc(a.name)}، الأب: ${esc(a.father)}</span>${res("ok")}</div><div class="ans"><span>الجد: ${esc(a.grand)}</span>${res(hit && hit.grand)}</div><div class="ans"><span>${a.kind === "brother" ? "الأخ" : a.kind === "gmom" ? "الجدة" : "الأخت"}: ${esc(a.third)}</span>${res(hit && hit.third)}</div>`}
-          ${hit && !a.rel ? "" : `<p style="margin:4px 0;color:var(--danger);font-weight:700;">${a.rel ? "" : "الأجوبة لا تطابق الشجرة. "}اتصل به وتأكد من هويته قبل أن توافق.</p>`}${hit && hit.many ? `<p style="margin:4px 0;">أكثر من شخص يطابق هذه الأجوبة. تأكد من هويته.</p>` : ""}${taken ? `<p style="margin:4px 0;color:var(--danger);font-weight:700;">لهذا الشخص حساب آخر.</p>` : ""}
-          <div class="row2" style="margin-top:8px;">${person ? b("✓ موافقة", `cloudApprove('${m.user_id}','${person}')`, "btn-success") : b("قبول دون ربط", `cloudApprove('${m.user_id}')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div><div style="margin-top:8px;">${b(person ? "تغيير الشخص" : "هو موجود في الشجرة: اختره", `cloudPick('${m.user_id}')`)}</div></div>`; }).join("")}</div>` : ""}
+          ${!inv ? red("لا نعرف أي دعوة استعمل. ارفضه إن لم تتأكد منه.") : inv.phone && last8(inv.phone) !== last8(a.phone) ? red(`الدعوة كانت لـ «${esc(inv.label)}» برقم <bdi dir="ltr">${esc(inv.phone)}</bdi>، لكنه سجّل برقم آخر.`) : `<div class="ans"><span>الدعوة: ${esc(inv.label)}</span><b class="ok">✓ الرقم نفسه</b></div>`}
+          ${r ? `${WAYS[a.way].t !== WAYS.self.t ? `<p style="margin:4px 0;">${WAYS[a.way].t}</p>` : ""}${r.chain.map((x, i) => `<div class="ans"><span>${r.roles[i]}: ${esc(x)}</span>${res(r.st[i])}</div>`).join("")}` : red("أجوبة غير مكتملة.")}
+          ${r && r.bad ? red("بعض الأجوبة يخالف الشجرة. قد يكون غريباً، أو في الشجرة خطأ يحتاج تصحيحاً.") : ""}${r && r.many ? `<p style="margin:4px 0;">أكثر من شخص يطابق هذه الأجوبة. اختر الشخص بنفسك.</p>` : ""}${r && r.miss.length ? `<p style="margin:4px 0;">غير مسجل بعد: ${r.miss.map(x => esc(x.name)).join("، ")}. تستطيع إضافتهم عند القبول.</p>` : ""}${taken ? `<p style="margin:4px 0;color:var(--danger);font-weight:700;">لهذا الشخص حساب آخر.</p>` : ""}
+          <div class="row2" style="margin-top:8px;">${person ? b("✓ موافقة", `cloudApprove('${m.user_id}','${person}')`, "btn-success") : b("✓ قبول", `cloudApprove('${m.user_id}')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div><div style="margin-top:8px;">${b(person ? "تغيير الشخص" : "هو موجود في الشجرة: اختره", `cloudPick('${m.user_id}')`)}</div></div>`; }).join("")}</div>` : ""}
         ${(L => L.length ? `<div class="card"><h2>🔑 نسوا كلمة المرور (${L.length})</h2>${L.map(m => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(memberName(m))}</strong><span>ينتظر موافقتك</span></div>${b("تحقق", `cloudResetSheet('${m.user_id}')`, "btn-success")}</div>`).join("")}</div>` : "")(rest.filter(m => cloudAdmin.resets.some(x => x.member === m.user_id)))}
-        <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" /><button class="btn" style="white-space:nowrap;" onclick="cloudInvite()">إنشاء رمز</button></div>
-          ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
+        <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" style="flex:1;min-width:0;" /><input id="invPhone" inputmode="tel" dir="ltr" placeholder="رقم هاتفه" aria-label="رقم هاتف المدعو" style="flex:1;min-width:0;text-align:right;" /></div><button class="btn btn-block" style="margin-bottom:10px;" onclick="cloudInvite()">إنشاء رمز</button>
+          ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>${x.phone ? `<bdi dir="ltr">${esc(x.phone)}</bdi> · ` : ""}حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
         <div class="card"><h2>👥 الأعضاء (${rest.length})</h2><input type="hidden" id="apId" />${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info" style="flex:1 0 100%;"><strong>${esc(memberName(m))}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}${m.info && !people[m.info.person] ? ` · ${esc(m.info.rel || "غير مربوط بالشجرة")}` : ""}</span>${contactHtml(m)}</div>
           ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_status',{member:'${m.user_id}',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${m.trusted && m.status === "active" && !m.last_seen ? b("إبلاغه بالقبول", `cloudTell('${m.user_id}')`) : ""}${m.trusted && m.status === "active" && !people[m.info.person] ? b("ربط بالشجرة", `cloudPick('${m.user_id}')`) : ""}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
     }
@@ -1883,7 +1937,13 @@
       applyLook();
       renderGate();
     }
-    function regMode(v) { const q = document.getElementById("regQ"), r = document.getElementById("gRel"); q.disabled = q.hidden = v !== "yes"; r.disabled = v === "yes"; document.getElementById("regR").hidden = v === "yes"; }
+// كل طريق يسأل العضو عن سلسلة من العائلة: الأقرب أولاً ثم أبوه ثم جده
+    const WAYS = {
+      self: { t: "أنا من العائلة (من جهة أبي)", q: ["", "اسم أبيك", "اسم جدك (والد أبيك)"], r: ["العضو", "الأب", "الجد"] },
+      mother: { t: "والدتي من العائلة", q: ["اسم والدتك", "اسم والد أمك", "اسم جد أمك (والد أبيها)"], r: ["الأم", "والد الأم", "جد الأم"] },
+      spouse: { t: "متزوج من العائلة", q: ["اسم زوجتك أو زوجك", "اسم والد زوجتك أو زوجك"], r: ["الزوج / الزوجة", "والد الزوج / الزوجة"] }
+    };
+    function regMode(v) { document.getElementById("regWay").innerHTML = WAYS[v] ? WAYS[v].q.map((t, i) => t ? `<div class="field"><label for="gQ${i}">${t}</label><input id="gQ${i}" required maxlength="60" autocomplete="off" /></div>` : "").join("") + `<p class="hint" style="margin:-4px 0 12px;">اكتب الاسم الأول فقط، دون اسم العائلة.</p>` : ""; }
     // رابط الدعوة يحمل الرمز بعد علامة # فلا يصل إلى أي خادم
     let inviteCode = ""; if (cloudOn && /^#i=[A-Za-z0-9-]{16,24}$/.test(location.hash)) { inviteCode = location.hash.slice(3).toUpperCase(); history.replaceState(null, "", location.pathname); }
     let inviteOpen = Boolean(inviteCode);
@@ -1899,18 +1959,16 @@
       const login = `${field("gPhone", "رقم الهاتف أو الإيميل", `autocomplete="username" ${ltr}`)}
         ${field("gPass", "كلمة المرور", 'type="password" autocomplete="current-password"')}<button class="btn btn-block">دخول</button>`;
       const reg = `${field("gCode", "رمز الدعوة", 'autocomplete="off" autocapitalize="characters" dir="ltr" style="text-align:right;" placeholder="من الأدمن أو مشرف فرعك"' + (inviteCode ? ` value="${esc(inviteCode)}"` : ""))}
-        ${cloudOn ? `${field("gName", "اسمك", 'autocomplete="off"')}<div class="field"><label for="gIn">هل أضافك الأدمن إلى الشجرة؟</label><select id="gIn" onchange="regMode(this.value)"><option value="no">لا، أو لا أعرف</option><option value="yes">نعم، اسمي موجود</option></select></div>
-        <div id="regR">${field("gRel", "ما صلتك بالعائلة؟", 'autocomplete="off" maxlength="150" placeholder="مثال: زوج سارة بنت سالم"')}</div><fieldset id="regQ" disabled hidden style="border:0;padding:0;margin:0;min-width:0;">` : ""}
-        <h2>أسئلة العائلة</h2>
-        ${cloudOn ? "" : field("gName", "اسمك كما هو في الشجرة", 'autocomplete="off"')}
+        ${cloudOn ? `<h2>من أنت؟</h2><div class="row2">${field("gName", "اسمك الأول", 'autocomplete="off" maxlength="60"')}<div class="field"><label for="gSex">النوع</label><select id="gSex" required><option value="">اختر</option><option value="M">ذكر</option><option value="F">أنثى</option></select></div></div>
+        <div class="field"><label for="gIn">صلتك بالعائلة</label><select id="gIn" required onchange="regMode(this.value)"><option value="">اختر</option>${Object.entries(WAYS).map(([k, w]) => `<option value="${k}">${w.t}</option>`).join("")}</select></div><div id="regWay"></div>` : `<h2>أسئلة العائلة</h2>
+        ${field("gName", "اسمك كما هو في الشجرة", 'autocomplete="off"')}
         <div class="row2">${field("gFather", "اسم الأب", 'autocomplete="off"')}${field("gGrand", "اسم الجد (أبو الأب)", 'autocomplete="off"')}</div>
         <div class="field"><label for="gKind">السؤال الثالث</label><select id="gKind" onchange="document.querySelector('label[for=gThird]').textContent=KIND_LABEL[this.value]"><option value="sister">إحدى الأخوات</option><option value="brother">ليس لي أخت: أحد الإخوة</option><option value="gmom">ليس لي إخوة: الجدة</option></select></div>
-        ${field("gThird", KIND_LABEL.sister, 'autocomplete="off"')}
-        ${cloudOn ? "</fieldset>" : ""}
+        ${field("gThird", KIND_LABEL.sister, 'autocomplete="off"')}`}
         <h2>بيانات الدخول</h2>
         ${field("gPhone", "رقم هاتفك", 'inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right;"')}
         ${cloudOn ? field("gMail", "إيميلك (للدخول وخبر القبول)", `type="email" maxlength="120" autocomplete="email" ${ltr}`) : ""}
-        ${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}
+        ${field("gPass", `كلمة مرور جديدة (${cloudOn ? 10 : 8} أحرف على الأقل)`, `type="password" minlength="${cloudOn ? 10 : 8}" autocomplete="new-password"`)}
         ${field("gPass2", "أعد كتابة كلمة المرور", 'type="password" autocomplete="new-password"')}
         <button class="btn btn-block">إرسال طلب التسجيل</button>
         <p class="hint" style="margin-top:10px;">لا يُفتح الحساب إلا بعد موافقة الأدمن.</p>`;
@@ -1919,13 +1977,13 @@
       const e2e = `<h2 style="margin-top:0;">تفعيل التشفير</h2><p class="hint" style="margin-bottom:12px;">اختر كلمة مرور قوية. ستُقفل بها الشجرة في هاتفك قبل أن تُرسل، ولن يعرفها الخادم. يمكنك إعادة كتابة كلمتك الحالية إن كانت قوية.</p>${pass2}<button class="btn btn-block">تفعيل التشفير</button>`;
       const who = `<div class="seg"><button type="button" class="${gateMode === "mforgot" ? "active" : ""}" onclick="gateMode='mforgot';renderGate()">أنا عضو</button><button type="button" class="${gateMode === "forgot" ? "active" : ""}" onclick="gateMode='forgot';renderGate()">أنا الأدمن</button></div>`;
       const last = gateMode === "mforgot" ? resetSaved() : "";
-      const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك أو إيميلك", `autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
+      const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك أو إيميلك", `autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (10 أحرف على الأقل)", 'type="password" minlength="10" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
       const cloudForgot = `<p class="hint" style="margin-bottom:12px;">اكتب رمز الاسترداد الذي حفظته على الورقة.</p>${field("gEmail", "إيميل الأدمن", `type="email" autocomplete="username" ${ltr}`)}${field("gRec", "رمز الاسترداد", `autocomplete="off" ${ltr}`)}${pass2}<button class="btn btn-block">تغيير ودخول</button>`;
       const tabs = adminSide || gateMode === "e2e" ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
       document.getElementById("gateBody").innerHTML = `
         <div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${gateMode === "admin" ? "دخول الأدمن" : ["forgot", "mforgot"].includes(gateMode) ? "نسيت كلمة المرور" : "خاص بأفراد العائلة"}</p></div>
         <div class="gate-card">
-          ${done === "reset" ? `<div class="gate-ok"><div>📞</div><h2>اتصل بالأدمن الآن</h2><p class="hint">اقرأ له هذا الرمز في مكالمة. بعد موافقته ادخل بكلمة مرورك الجديدة.</p><p class="code" id="rstCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(resetSaved())}</p><p class="hint">الطلب صالح 3 أيام. إن كان رقمك غير مسجل فلن يظهر الطلب عند الأدمن.</p></div>` : done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">${cloudOn ? "سيصلك إيميل عند قبولك. بعدها ادخل برقم هاتفك أو إيميلك وكلمة مرورك." : "بعد الموافقة ادخل برقم هاتفك وكلمة مرورك."}</p></div>` : `${cloudOn && ["forgot", "mforgot"].includes(gateMode) ? who : tabs}
+          ${done === "reset" ? `<div class="gate-ok"><div>📞</div><h2>اتصل بالأدمن الآن</h2><p class="hint">اقرأ له هذا الرمز في مكالمة. بعد موافقته ادخل بكلمة مرورك الجديدة.</p><p class="code" id="rstCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(resetSaved())}</p><p class="hint">الطلب صالح 3 أيام. إن كان رقمك غير مسجل فلن يظهر الطلب عند الأدمن.</p></div>` : done && cloudOn ? `<div class="gate-ok"><div>📞</div><h2>وصل طلبك. بقي رمز التحقق</h2><p class="hint">سيتصل بك الأدمن. اقرأ له هذا الرمز بصوتك، ولا ترسله لأحد غيره.</p><p class="code" id="joinCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(joinSaved())}</p><p class="hint">بعد القبول ادخل برقم هاتفك أو إيميلك وكلمة مرورك.</p></div>` : done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">${cloudOn ? "سيصلك إيميل عند قبولك. بعدها ادخل برقم هاتفك أو إيميلك وكلمة مرورك." : "بعد الموافقة ادخل برقم هاتفك وكلمة مرورك."}</p></div>` : `${cloudOn && ["forgot", "mforgot"].includes(gateMode) ? who : tabs}
           <form onsubmit="${cloudOn ? "cloudSubmit" : "gateSubmit"}(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "e2e" ? e2e : gateMode === "mforgot" ? mforgot : gateMode === "forgot" ? (cloudOn ? cloudForgot : forgot) : gateMode === "login" ? login : reg}</form>`}
           ${gatePreview ? `<button class="gate-link" onclick="closePreview()">إنهاء التجربة والعودة إلى الإدارة</button>`
             : gateMode === "e2e" ? "" : done || adminSide ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
@@ -4719,7 +4777,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 51, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 52, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
