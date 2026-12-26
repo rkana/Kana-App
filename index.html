@@ -691,7 +691,15 @@
     .sec-row.ok > span:first-child { background: #dcfce7; color: #065f46; }
 
     /* ===== v42: الشجرة المشتركة ===== */
-    body.member .fund-btn, body.member .sug-btn, body.member .nav-btn[data-tab="admin"] { display: none !important; }
+    body.member .nav-btn[data-tab="admin"] { display: none !important; }
+    body.member #sugNameBox { display: none; }
+    /* المتصفح لا يسمح بمنع لقطة الشاشة، فنكتب اسم العضو فوق ما يراه، ونغلق الطباعة والنسخ */
+    #wm { display: none; }
+    body.nosave:not(.locked) #wm { display: block; position: fixed; inset: 0; z-index: 99; pointer-events: none; background-repeat: repeat; }
+    body.nosave, body.nosave * { -webkit-touch-callout: none; }
+    body.nosave main, body.nosave .sheet { user-select: none; -webkit-user-select: none; }
+    body.nosave .pay bdi, body.nosave input, body.nosave textarea { user-select: text; -webkit-user-select: text; }
+    @media print { body.nosave > * { display: none !important; } body.nosave::before { content: "الطباعة متاحة للمشترك الشهري والداعم الأكبر"; display: block; text-align: center; padding: 60px 20px; font-size: 20px; } }
     body.member nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
     .sync-bad { color: #fde68a; }
   </style>
@@ -906,7 +914,7 @@
       <p style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">شاركنا أي فكرة لتطوير الشجرة أو ملاحظة أو تصحيح بيانات، وستصل مباشرة إلى لوحة الإدارة.</p>
       <form onsubmit="submitSuggestion(event)">
         <div class="row2">
-          <div class="field"><label>الاسم (اختياري)</label><input id="sugName" placeholder="مثال: رامي" /></div>
+          <div class="field" id="sugNameBox"><label>الاسم (اختياري)</label><input id="sugName" placeholder="مثال: رامي" /></div>
           <div class="field"><label>التصنيف</label>
             <select id="sugCategory">
               <option value="تطوير ميزة">تطوير ميزة</option>
@@ -956,6 +964,7 @@
   <div id="book"></div>
 
   <!-- كلمة مرور النسخة الاحتياطية -->
+  <div id="wm" aria-hidden="true"></div>
   <div class="backdrop" id="lockModal" onclick="if(event.target.id==='lockModal') closeModal('lockModal')" style="z-index:82;">
     <div class="sheet"><div class="handle"></div><div id="lockBody"></div></div>
   </div>
@@ -1247,7 +1256,7 @@
     const CS_KEY = "juzoor_cloud_v42", CSENT_KEY = "juzoor_cloud_sent_v42";
     let cs = cloudOn ? loadJson(CS_KEY) : null; // {access, refresh, exp, role, person, name}
     let sent = cloudOn ? { p: {}, photos: {}, news: "", rev: -1, ...(loadJson(CSENT_KEY) || {}) } : null;
-    let cloudMember = false, cloudBusy = null, cloudTimer = null, cloudState = "", cloudAdmin = { members: [], invites: [], resets: [] }, cloudReady = false, refreshing = null;
+    let cloudMember = false, cloudBusy = null, cloudTimer = null, cloudState = "", cloudAdmin = { members: [], invites: [], resets: [], inbox: [] }, cloudReady = false, refreshing = null;
     let forceWrite = false;
     // مع الشجرة المشتركة لا يكتب في هذا الهاتف إلا الأدمن بعد دخوله
     function canWrite() { return !cloudOn || forceWrite || Boolean(cs && session && session.role === "admin"); }
@@ -1310,6 +1319,15 @@
       const h = hex(await stretch(d.slice(-8), "juzoor-login-v1", 300000)); return { id: h, email: `m${h.slice(0, 48)}@members.juzoor.invalid` };
     }
 
+    // هاتف العضو أو إيميله يتحول في هاتفه إلى بصمة، والخادم يدلنا بها على رقم الحساب العشوائي. الجواب واحد الشكل للمسجل وغيره
+    const mailAlias = async m => hex(await stretch(m.trim().toLowerCase(), "juzoor-mail-v1", 300000));
+    const acctOf = id => ({ id, email: `m${id.slice(0, 48)}@members.juzoor.invalid` });
+    async function memberLogin(v) {
+      const alias = v.includes("@") ? await mailAlias(v) : (await loginOf(v)).id, r = await account({ action: "find", alias });
+      if (r.admin && v.includes("@")) return loginOf(v); // إيميل الأدمن معروف للخادم أصلاً. إيميل العضو لا يُرسل أبداً
+      if (!/^[0-9a-f]{64}$/.test(r.login)) throw new CloudError(500, "تعذر الاتصال بالخادم."); return acctOf(r.login);
+    }
+
     const PKEYS = ["name", "gender", "birth", "death", "place", "phone", "cemetery", "graveNo", "note", "photo", "nick", "source", "sure", "father", "mother", "spouses", "children", "stories"];
     function splitPerson(p) {
       const pub = {}, priv = {}, y = extractYear(p.birth), hideBirth = p.birth && (y === 9999 || new Date().getFullYear() - y <= 18);
@@ -1317,7 +1335,8 @@
       return { pub, priv };
     }
     async function lockPerson(id, p) { const x = splitPerson(p); return { pub: await box(ck.fk, x.pub, "p:" + id), priv: Object.keys(x.priv).length ? await box(ck.ak, x.priv, "s:" + id) : null }; }
-    function mark(p) { const x = splitPerson(p); let a = 2166136261, b = 5381; for (const c of JSON.stringify([x.pub, x.priv])) { const n = c.charCodeAt(0); a = Math.imul(a ^ n, 16777619); b = (Math.imul(b, 33) + n) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
+    function mark(p) { const x = splitPerson(p); return quickHash(JSON.stringify([x.pub, x.priv])); }
+    function quickHash(t) { let a = 2166136261, b = 5381; for (const c of t) { const n = c.charCodeAt(0); a = Math.imul(a ^ n, 16777619); b = (Math.imul(b, 33) + n) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
     function setCloudState(v) { cloudState = v; const h = document.getElementById("headStats"); if (h && !document.body.classList.contains("locked")) h.innerHTML = headText(); }
     function headText() {
       const n = `${Object.keys(people).length} فرد في العائلة`;
@@ -1349,6 +1368,17 @@
           }
           const news = JSON.stringify(newsList);
           if (sent.news !== news) { rev = await rpc("save_news", { box: await box(ck.fk, newsList, "news") }); sent.news = news; calls++; }
+          if (cloudAdmin.loaded) {
+            const adm = fundFull(), pub = JSON.stringify(fundPublic()), ha = quickHash(adm), hp = quickHash(pub);
+            if (sent.adm !== ha || sent.fpub !== hp) { rev = await rpc("save_fund", { adm: await box(ck.ak, JSON.parse(adm), "fundadm"), pub: await box(ck.fk, JSON.parse(pub), "fund") }); sent.adm = ha; sent.fpub = hp; calls++; saveSent(); }
+            const boxes = {}, marks = {};
+            for (const m of cloudAdmin.members) if (m.trusted && m.status === "active") {
+              const x = fundMine(m.user_id), h = quickHash(JSON.stringify(x) + m.info.pub); if ((sent.mine || {})[m.user_id] === h) continue;
+              boxes[m.user_id] = await box(await pairKey(ck.priv, m.info.pub), x, "mine|" + m.user_id); marks[m.user_id] = h;
+            }
+            if (Object.keys(boxes).length) { rev = await rpc("save_mine", { boxes }); sent.mine = { ...(sent.mine || {}), ...marks }; calls++; saveSent(); }
+            if (inboxDone.length) { const ids = inboxDone.slice(); await rpc("delete_inbox", { ids }); inboxDone = inboxDone.filter(x => !ids.includes(x)); }
+          }
           if (calls && rev === before + calls) { sent.rev = rev; saveSent(); }
         }
         if (await rpc("get_rev") !== sent.rev) await pullTree();
@@ -1360,6 +1390,7 @@
     }
 
     async function pullTree(force) {
+      if (cloudMember) await fundSending;
       const t = await rpc("get_tree"), open = {}; let lost = 0;
       await Promise.all(Object.entries(t.people).map(async ([id, x]) => {
         try { open[id] = { ...(await unbox(ck.fk, x.pub, "p:" + id)), ...(x.priv && ck.ak ? await unbox(ck.ak, x.priv, "s:" + id) : {}) }; } catch { lost++; }
@@ -1374,7 +1405,12 @@
       if (!people[focusId]) focusId = people[meId()] ? meId() : Object.keys(people)[0] || null;
       if (rootId && !people[rootId]) rootId = null;
       sent.p = {}; Object.keys(people).forEach(id => sent.p[id] = mark(people[id])); sent.news = JSON.stringify(newsList); sent.rev = t.rev;
+      if (cloudMember) await openMemberFund(t);
+      else if (t.fund_admin && (!sent.adm || sent.adm === quickHash(fundFull()))) { // هاتف آخر للأدمن غيّر الصندوق
+        try { const x = await unbox(ck.ak, t.fund_admin, "fundadm"); fund = cleanFund(x.fund); suggestionsList = Array.isArray(x.sug) ? x.sug : suggestionsList; sent.adm = quickHash(fundFull()); saveFund(); } catch {}
+      }
       if (!cloudMember) { saveSent(); saveAll(); }
+      refreshFundSheet();
       if (!document.body.classList.contains("locked")) renderAll();
       pullPhotos();
     }
@@ -1406,15 +1442,15 @@
       if (wrap) {
         try {
           if (m.role === "admin") await openBundle(await unbox(wrap, m.priv_wrapped, "bundle"));
-          else { const k = await unbox(wrap, m.priv_wrapped, "mk"), g = await unseal(await privKey(k.priv), m.grant_box, "grant"); ck = { fk: await aesKey(unb64(g.fk)), person: g.person, name: g.name }; await keyStore("put", ck); }
+          else { const k = await unbox(wrap, m.priv_wrapped, "mk"), g = await unseal(await privKey(k.priv), m.grant_box, "grant"); ck = { fk: await aesKey(unb64(g.fk)), priv: await privKey(k.priv), person: g.person, name: g.name }; await keyStore("put", ck); }
         } catch { cloudKick("تعذر فتح مفتاح التشفير بهذه الكلمة."); throw new CloudError(403, "تعذر فتح مفتاح التشفير بهذه الكلمة."); }
       } else ck ||= await keyStore("get");
-      if (!ck || !ck.fk || (m.role === "admin" && !ck.ak)) { cloudKick("ادخل بكلمة المرور لفتح التشفير."); throw new CloudError(403, "ادخل بكلمة المرور لفتح التشفير."); }
+      if (!ck || !ck.fk || !ck.priv || (m.role === "admin" && !ck.ak)) { cloudKick("ادخل بكلمة المرور لفتح التشفير."); throw new CloudError(403, "ادخل بكلمة المرور لفتح التشفير."); }
       Object.assign(cs, { role: m.role, person: ck.person || null, name: ck.name || "الأدمن" }); saveCs();
       cloudMember = m.role !== "admin"; cloudReady = false;
-      session = { id: cloudMember ? "member" : "admin", role: cloudMember ? "viewer" : "admin" };
+      session = { id: cloudMember ? tokenId() : "admin", role: cloudMember ? "viewer" : "admin" };
       document.body.classList.toggle("member", cloudMember);
-      if (cloudMember) { people = {}; newsList = []; sent = { p: {}, photos: {}, news: "", rev: -1 }; await pullTree(true); }
+      if (cloudMember) { people = {}; newsList = []; setFund(null); sent = { p: {}, photos: {}, news: "", rev: -1 }; await pullTree(true); }
       else {
         people = cleanPeople(loadJson(STORE_KEY)) || {};
         sent = { p: {}, photos: {}, news: "", rev: -1, ...(loadJson(CSENT_KEY) || {}) };
@@ -1437,14 +1473,14 @@
       if (me) { focusId = me; updatePickerBtn("relA", me, "— اختر الشخص —"); } else if (!people[focusId]) focusId = Object.keys(people)[0] || null;
       setRole(session.role); switchTab("main");
       if (fresh) toast(cloudMember ? `أهلاً ${cs.name}` : "أهلاً بك");
-      setTimeout(maybeToday, 900);
+      applyGuard(); setTimeout(guardNotice, 500); setTimeout(maybeToday, 900);
     }
     async function cloudRecheck() { try { const m = await rpc("my_status"); if (m.status !== "active") cloudKick(m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "انتهت الجلسة. ادخل من جديد."); } catch {} }
     function cloudKick(msg) {
-      const was = cloudMember; clearTimeout(cloudTimer); ck = null; keyStore("del"); cloudAdmin = { members: [], invites: [], resets: [] };
+      const was = cloudMember; clearTimeout(cloudTimer); ck = null; keyStore("del"); cloudAdmin = { members: [], invites: [], resets: [], inbox: [] };
       cs = null; saveCs(); cloudReady = false; session = null; currentRole = "viewer";
-      if (was) { people = {}; newsList = []; Object.keys(photoCache).forEach(k => delete photoCache[k]); }
-      cloudMember = false; document.body.classList.remove("member");
+      if (was) { fund = cleanFund(loadJson(FUND_KEY)); fundBase = null; suggestionsList = loadJson(SUG_KEY) || []; people = {}; newsList = []; Object.keys(photoCache).forEach(k => delete photoCache[k]); }
+      cloudMember = false; document.body.classList.remove("member"); applyGuard();
       wipeScreens(); showGate("login");
       const e = document.getElementById("gErr"); if (e && msg) e.textContent = msg;
     }
@@ -1462,8 +1498,8 @@
       try {
         const signIn = async (email, k) => { takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email, password: k.proof }, token: false }).catch(x => { throw x.status === 400 ? new CloudError(400, "بيانات الدخول غير صحيحة.") : x; })); };
         if (gateMode === "login") {
-          const l = await loginOf(v("gPhone")), k = await kdf(v("gPass"), l.id);
-          await signIn(l.email, k); cs.login = l.id; saveCs(); await cloudStart(true, k.wrap); return;
+          const l = await memberLogin(latinDigits(v("gPhone")).trim()), k = await kdf(v("gPass"), l.id); await signIn(l.email, k);
+          cs.login = l.id; saveCs(); await cloudStart(true, k.wrap); return;
         }
         if (v("gPass") !== v("gPass2")) return err("كلمتا المرور غير متطابقتين.");
         if (v("gPass").length < 10 && !["reg", "mforgot"].includes(gateMode)) return err("كلمة مرور الأدمن 10 أحرف على الأقل.");
@@ -1483,7 +1519,7 @@
           await signIn(email, k); cs.login = email; saveCs(); await openBundle(bundle); showRecovery(rec.code); return;
         }
         if (gateMode === "mforgot") {
-          const l = await loginOf(v("gPhone")); if (l.id.includes("@")) return err("اكتب رقم الهاتف. إن كنت الأدمن فاختر «أنا الأدمن».");
+          const l = await memberLogin(latinDigits(v("gPhone")).trim()); if (l.id.includes("@")) return err("هذا إيميل الأدمن. اختر «أنا الأدمن».");
           const { pub_key } = await account({ action: "reset_start" }), k = await kdf(v("gPass"), l.id), pair = await newPair();
           await account({ action: "reset_request", login: l.id, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"), sealed: await seal(pub_key, { proof: k.proof, pub: pair.pub }, "reset") });
           try { localStorage.setItem("juzoor_reset_v44", JSON.stringify({ c: await resetTag(pair.pub), t: Date.now() })); } catch { return err("تعذر حفظ الرمز على هذا الهاتف. أغلق وضع التصفح الخفي وحاول مجدداً."); }
@@ -1492,11 +1528,11 @@
         if (!okMail(v("gMail").trim())) return err("الإيميل غير صحيح.");
         const full = v("gCode").toUpperCase().replace(/[^A-Z0-9]/g, ""), code = full.slice(0, 10);
         if (full.length !== 16) return err("رمز الدعوة 16 حرفاً ورقماً. انسخه كاملاً.");
-        const l = await loginOf(v("gPhone")), { pub_key } = await account({ action: "start", code });
+        const aliases = [(await loginOf(v("gPhone").replace(/@/g, ""))).id, await mailAlias(v("gMail"))], l = acctOf(hex(rnd(32))), { pub_key } = await account({ action: "start", code });
         if (await pubTag(pub_key) !== full.slice(10)) return err("رمز الدعوة لا يطابق مفتاح الأدمن. اطلب رمزاً جديداً.");
         const k = await kdf(v("gPass"), l.id), pair = await newPair();
-        await account({ action: "register", code, login: l.id, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
-          sealed: await seal(pub_key, { mail: v("gMail").trim().toLowerCase(), rel: v("gIn") === "no" ? v("gRel").trim().slice(0, 150) || "لم يذكر" : "", name: v("gName").trim().slice(0, 100), father: v("gFather").trim().slice(0, 100), grand: v("gGrand").trim().slice(0, 100), kind: v("gKind"), third: v("gThird").trim().slice(0, 100), phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
+        await account({ action: "register", code, login: l.id, aliases, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"),
+          sealed: await seal(pub_key, { login: l.id, mail: v("gMail").trim().toLowerCase(), rel: v("gIn") === "no" ? v("gRel").trim().slice(0, 150) || "لم يذكر" : "", name: v("gName").trim().slice(0, 100), father: v("gFather").trim().slice(0, 100), grand: v("gGrand").trim().slice(0, 100), kind: v("gKind"), third: v("gThird").trim().slice(0, 100), phone: normPhone(v("gPhone")), pub: pair.pub }, "apply") });
         renderGate("sent");
       } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
       finally { btn.disabled = false; btn.textContent = label; }
@@ -1509,11 +1545,126 @@
         <button class="btn btn-block" id="recGo" disabled onclick="cloudStart(true).catch(e=>toast(e.message))">متابعة</button></div>`;
     }
 
+    /* ===== الصندوق المشترك =====
+       الأدمن يحفظ الصندوق كاملاً مقفلاً بمفتاحه، وينشر ملخصاً دون أسماء مقفلاً بمفتاح العائلة، ولكل عضو ما يخصه وحده.
+       ما يرسله العضو يُقفل بمفتاح لا يملكه إلا هو والأدمن، فلا يقرؤه الخادم ولا يزوّره. */
+    let fundBase = null, fundSending = Promise.resolve(), inboxDone = [];
+    const cloneFund = f => structuredClone(f);
+    function tokenId() { try { const t = JSON.parse(new TextDecoder().decode(unb64(cs.access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))); return t.sub || t.email; } catch { return "member"; } }
+    async function pairKey(priv, pub) { return aesKey(await hkdf(await crypto.subtle.deriveBits({ name: "ECDH", public: await crypto.subtle.importKey("raw", unb64(pub), EC, false, []) }, priv, 256), "pair|v1")); }
+    // الحسابات كما تحتاجها شاشات الصندوق، في الوضعين
+    function accs() {
+      if (!cloudOn) return auth.accounts;
+      if (cloudMember) return [{ id: session.id, name: cs.name, personId: cs.person, phone: "", status: "active" }];
+      return cloudAdmin.members.filter(m => m.role !== "admin" && m.info).map(m => ({ id: m.user_id, name: memberName(m), personId: m.info.person, phone: m.info.phone || "", status: m.status }));
+    }
+    function fundFull() { return JSON.stringify({ fund, sug: suggestionsList }); }
+    function fundPublic() {
+      const open = fund.aids.filter(a => a.status === "open" && !aidExpired(a)), pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
+      return { apub: ck.pub, note: fund.note, currency: fund.currency, cost: fund.cost, perksOff: fund.perksOff, methods: fund.methods, care: fund.care,
+        aids: open.map(a => pick(a, ["id", "kind", "cat", "sub", "city", "drug", "expiry", "urgent", "pub", "goal", "status", "date"])),
+        outs: fund.tx.filter(t => t.type === "out").slice(0, 20).map(t => pick(t, ["id", "type", "purpose", "amount", "note", "status", "date"])),
+        view: { bal: { app: balance("app"), family: balance("family") }, got: Object.fromEntries(open.map(a => [a.id, aidCollected(a.id)])), rep: { m: monthKey(), ...monthReport() }, vols: fund.volunteers.length, done: fund.aids.filter(a => a.status === "done" && a.kind === "need").length, gold: accs().map(a => a.personId).filter(p => p && hasGold(p)) } };
+    }
+    function fundMine(id) {
+      return { tx: fund.tx.filter(t => t.by === id).slice(0, 30), pledges: fund.pledges.filter(x => x.by === id), volunteers: fund.volunteers.filter(x => x.by === id),
+        aids: fund.aids.filter(a => a.by === id && ["pending", "private"].includes(a.status)).map(a => ({ ...a, resp: [] })), resp: fund.aids.filter(a => a.resp.some(r => r.by === id)).map(a => a.id), frame: fund.frames.includes(id), level: levelOf(id), save: canSaveId(id) };
+    }
+    // حفظ الشجرة: للداعم الأكبر، ولمن أكد الأدمن وصول مساهمته الشهرية خلال آخر 35 يوماً
+    function canSaveId(id) { return levelOf(id) === 2 || fund.pledges.some(p => p.by === id) && fund.tx.some(t => t.by === id && t.pledge && t.status === "ok" && t.date > Date.now() - 35 * DAY); }
+    function canSave() { return !cloudMember || Boolean(fund.view && fund.view.save); }
+    const SAVE_MSG = "لقطة الشاشة وحفظ الشجرة أو طباعتها متاحة فقط للمشترك الشهري والداعم الأكبر.";
+    function applyGuard() {
+      const on = cloudMember && !canSave(), el = document.getElementById("wm"); document.body.classList.toggle("nosave", on);
+      if (!on) { el.style.backgroundImage = ""; return; }
+      const c = document.createElement("canvas"), r = 2; c.width = 210 * r; c.height = 150 * r;
+      const x = c.getContext("2d"); x.scale(r, r); x.translate(105, 75); x.rotate(-0.45); x.textAlign = "center"; x.direction = "rtl"; x.font = "700 15px Cairo, sans-serif"; x.fillStyle = "rgba(90,105,125,.2)";
+      x.fillText(cs.name || "عضو", 0, 0, 170); x.font = "600 11px Cairo, sans-serif"; x.fillText(new Date().toLocaleDateString("en-GB"), 0, 17);
+      el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.backgroundSize = "210px 150px";
+    }
+    function saveDenied() { lockSheet("ميزة للمشتركين", `<p style="line-height:1.9;margin:0 0 12px;">${SAVE_MSG}</p><button class="btn btn-block" onclick="closeModal('lockModal');openFund()">كيف أشترك؟</button>`); }
+    function guardNotice() {
+      const k = "juzoor_guard_v48"; if (!cloudMember || canSave()) return; try { if (localStorage.getItem(k) === session.id) return; localStorage.setItem(k, session.id); } catch { return; }
+      lockSheet("خصوصية العائلة", `<p style="line-height:1.9;margin:0 0 12px;">${SAVE_MSG}</p><p class="hint" style="margin-bottom:12px;">اسمك مكتوب فوق الشاشة، ويظهر في أي صورة تُلتقط لها.</p><button class="btn btn-block" onclick="closeModal('lockModal')">فهمت</button>`);
+    }
+    document.addEventListener("keyup", e => { if (e.key === "PrintScreen" && cloudMember && !canSave()) { try { navigator.clipboard.writeText("").catch(() => {}); } catch {} saveDenied(); } });
+    document.addEventListener("contextmenu", e => { if (cloudMember && !canSave() && !e.target.closest("input,textarea,.pay,.code")) e.preventDefault(); });
+    document.addEventListener("dragstart", e => { if (cloudMember && !canSave()) e.preventDefault(); });
+    function setFund(f) { fund = f || cleanFund({}); fundBase = f ? cloneFund(f) : null; }
+    async function openMemberFund(t) {
+      const id = session.id; let p = null, my = {};
+      try { p = await unbox(ck.fk, t.fund, "fund"); } catch { return setFund(null); }
+      let key = null; try { key = await pairKey(ck.priv, p.apub); if (t.mine) my = await unbox(key, t.mine, "mine|" + id); } catch {}
+      const arr = v => Array.isArray(v) ? v : [], f = cleanFund({ ...p, tx: [...arr(my.tx), ...arr(p.outs)], pledges: my.pledges, volunteers: my.volunteers, frames: my.frame ? [id] : [],
+        aids: [...arr(p.aids).map(a => ({ ...a, resp: arr(my.resp).includes(a.id) ? [{ id: "me", by: id }] : [] })), ...arr(my.aids)] });
+      f.view = { ...p.view, apub: p.apub, level: Number(my.level) || 0, save: Boolean(my.save) };
+      // ما أرسلته ولم يفتحه هاتف الأدمن بعد يبقى ظاهراً لي
+      for (const b of arr(t.outbox)) try { applyEvents(f, (await unbox(key, b, "in|" + id)).ev, id, cs.name); } catch {}
+      setFund(f); applyLook(); applyGuard();
+    }
+    function refreshFundSheet() { if (fundMode === "view" && document.getElementById("fundModal").classList.contains("open")) { const x = document.querySelector("#fundModal .sheet"), t = x.scrollTop; renderFund(); x.scrollTop = t; } }
+    // الأحداث نفسها تُطبق في هاتف العضو وفي هاتف الأدمن. صاحبها هو الحساب المرسل دائماً، لا ما يُكتب داخلها
+    function applyEvents(f, ev, id, name) {
+      const when = d => Math.min(Date.now(), Number(d) || Date.now()), one = (k, x) => cleanFund({ [k]: [{ ...x, by: id, date: when(x && x.date) }] })[k][0];
+      for (const e of (Array.isArray(ev) ? ev : []).slice(0, 20)) {
+        if (!e || typeof e !== "object") continue;
+        if (e.t === "tx") { const x = one("tx", { ...e.x, type: "in", status: "pending" }); if (x && !f.tx.some(t => t.id === x.id)) f.tx.unshift(x); }
+        else if (e.t === "pledge" || e.t === "vol") {
+          const k = e.t === "vol" ? "volunteers" : "pledges", x = e.x ? one(k, e.x) : null; if (e.x && !x) continue;
+          const rest = f[k].filter(y => y.by !== id); if (x && rest.some(y => y.id === x.id)) continue;
+          f[k] = x ? [...rest, x] : rest;
+        }
+        else if (e.t === "aid") { const x = one("aids", { ...e.x, status: "pending", pub: "", goal: 0, resp: [], closed: 0 }); if (x && !f.aids.some(a => a.id === x.id)) f.aids.unshift(x); }
+        else if (e.t === "resp") { const a = f.aids.find(y => y.id === e.aid && y.status === "open"), r = a && cleanFund({ aids: [{ id: "x", cat: "money", resp: [{ ...e.x, by: id, seen: false, date: when(e.x && e.x.date) }] }] }).aids[0].resp[0]; if (r && !a.resp.some(y => y.by === id)) a.resp.push(r); }
+        else if (e.t === "care" && people[e.id]) { const c = f.care[e.id] || {}, last = when(e.at); if (last > (c.last || 0)) f.care[e.id] = { add: false, off: false, ...c, last, who: name }; }
+        else if (e.t === "frame") { const on = Boolean(e.on), rest = f.frames.filter(x => x !== id); f.frames = on ? [...rest, id] : rest; }
+        else if (e.t === "sug" && !cloudMember) {
+          const x = e.x || {}, sid = String(x.id || ""), str = (v, n) => String(v || "").slice(0, n); if (!/^[\w-]{1,60}$/.test(sid) || suggestionsList.some(y => y.id === sid)) continue;
+          const perk = x.category === PERK_MSG; if (perk && levelOf(id) < 2) continue;
+          suggestionsList.unshift({ id: sid, name, category: str(x.category, 60), roleLabel: perk ? "داعم" : "عضو عائلة", text: str(x.text, perk ? 140 : 2000), dateStr: str(x.dateStr, 40), reviewed: false });
+        }
+      }
+    }
+    // العضو: نقارن الصندوق قبل الحفظ وبعده ونرسل ما تغير فقط
+    function memberEvents() {
+      const id = session.id, b = fundBase, ev = [], mine = (f, k) => f[k].find(x => x.by === id) || null;
+      fund.tx.filter(t => t.by === id && !b.tx.some(x => x.id === t.id)).forEach(x => ev.push({ t: "tx", x }));
+      [["pledges", "pledge"], ["volunteers", "vol"]].forEach(([k, t]) => { const x = mine(fund, k); if (JSON.stringify(x) !== JSON.stringify(mine(b, k))) ev.push({ t, x }); });
+      fund.aids.forEach(a => { const o = b.aids.find(x => x.id === a.id); if (!o) return ev.push({ t: "aid", x: a }); a.resp.filter(r => !o.resp.some(y => y.id === r.id)).forEach(x => ev.push({ t: "resp", aid: a.id, x })); });
+      Object.keys(fund.care).forEach(k => { if (fund.care[k].last !== (b.care[k] || {}).last) ev.push({ t: "care", id: k, at: fund.care[k].last }); });
+      if (fund.frames.includes(id) !== b.frames.includes(id)) ev.push({ t: "frame", on: fund.frames.includes(id) });
+      return ev;
+    }
+    async function sendAdmin(ev) { await rpc("send_inbox", { body: await box(await pairKey(ck.priv, fund.view.apub), { ev }, "in|" + session.id) }); }
+    function memberSend(ev, undo) {
+      if (!fund.view) { toast("الصندوق لم يجهز بعد. حاول لاحقاً"); return false; }
+      if (!navigator.onLine) { toast("لا يوجد اتصال بالإنترنت. لم يُرسل شيء"); undo && undo(); return false; }
+      if (ev.length) fundSending = sendAdmin(ev).catch(() => { if (!cs) return; undo && undo(); alert("لم يصل ما أرسلته إلى الأدمن. تأكد من الإنترنت وحاول مجدداً."); });
+      return true;
+    }
+    function saveMemberFund() {
+      if (!fundBase) return false;
+      const ev = memberEvents(), keep = fundBase, now = cloneFund(fund), back = () => { setFund(cloneFund(keep)); refreshFundSheet(); renderTodayIfOpen(); };
+      if (!memberSend(ev, back)) return false;
+      fundBase = now; return true;
+    }
+    // الأدمن: يفتح ما أرسله الأعضاء. يُحذف من الخادم بعد أن يُحفظ الصندوق الجديد
+    async function readInbox(list) {
+      let got = 0;
+      for (const i of list) {
+        if (inboxDone.includes(i.id)) continue;
+        const m = cloudAdmin.members.find(x => x.user_id === i.member); if (!m || !m.trusted || m.status !== "active") continue;
+        try { applyEvents(fund, (await unbox(await pairKey(ck.priv, m.info.pub), i.body, "in|" + i.member)).ev, i.member, memberName(m)); got++; } catch {}
+        inboxDone.push(i.id);
+      }
+      if (got) { saveFund(); saveAll(); refreshFundSheet(); renderTodayIfOpen(); }
+    }
+
     // لوحة الأدمن للحسابات
     async function cloudLoadAdmin() { try { const r = await rpc("list_admin"); if (!ck || !ck.priv) return;
       for (const m of r.members) if (m.sealed) try { const own = m.sealed.split(".").length === 3; m.info = own ? await unbox(ck.ak, m.sealed, "member|" + m.user_id) : await unseal(ck.priv, m.sealed, "apply"); m.trusted = own && m.info.pub === m.pub_key; } catch { m.info = null; }
       for (const i of r.invites) try { i.label = await unbox(ck.ak, i.label, "label"); } catch { i.label = "دعوة"; }
-      r.resets = r.resets || []; cloudAdmin = r; updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
+      r.resets = r.resets || []; r.loaded = true; cloudAdmin = r; await readInbox(r.inbox || []); cloudSoon(); updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
     async function cloudDo(fn, msg) { try { const r = await fn(); await cloudLoadAdmin(); if (msg) toast(msg); return r; } catch (e) { toast(e.message || "تعذر التنفيذ"); } }
     async function cloudInvite() {
       const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
@@ -1522,7 +1673,7 @@
       lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:19px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button>`);
     }
     function cloudShareInvite(code) {
-      const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح الرابط: ${location.origin + location.pathname}#i=${code}\n2) اكتب اسمك ورقم هاتفك وكلمة مرور تختارها\n3) انتظر موافقتي، ثم ادخل برقمك وكلمتك\n(إن لم يظهر الرمز وحده فاكتبه: ${code})\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
+      const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح الرابط: ${location.origin + location.pathname}#i=${code}\n2) اكتب اسمك ورقم هاتفك وإيميلك وكلمة مرور تختارها\n3) انتظر موافقتي، ثم ادخل برقمك أو إيميلك\n(إن لم يظهر الرمز وحده فاكتبه: ${code})\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
       if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast("تم نسخ الدعوة"), () => prompt("انسخ:", txt)); else prompt("انسخ:", txt);
     }
     const memberName = m => m.info ? (people[m.info.person] ? people[m.info.person].name : m.info.name) : "حساب غير مقروء";
@@ -1534,7 +1685,7 @@
     // خبر القبول يخرج من بريد الأدمن نفسه، فلا يعرف الخادم إيميل أي عضو. لا نذكر فيه أي اسم من الشجرة
     function cloudTell(id) {
       const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info) return;
-      const txt = `أهلاً بك في «جذور» شجرة العائلة.\nتم قبول حسابك.\n\nافتح الرابط: ${location.origin + location.pathname}\nثم ادخل برقم هاتفك وكلمة المرور التي اخترتها.`;
+      const txt = `أهلاً بك في «جذور» شجرة العائلة.\nتم قبول حسابك.\n\nافتح الرابط: ${location.origin + location.pathname}\nثم ادخل برقم هاتفك أو إيميلك وكلمة المرور التي اخترتها.`;
       const mail = okMail(m.info.mail || "") ? m.info.mail : "", ph = String(m.info.phone || ""), wa = /^\+\d{8,15}$/.test(ph) ? ph.slice(1) : "";
       const link = (id, href, t, c) => `<a id="${id}" class="btn ${c} btn-block" style="text-decoration:none;margin-top:8px;" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${t}</a>`;
       lockSheet("أخبره بالقبول", `<p class="hint">حساب «${esc(memberName(m))}» مفتوح. الرسالة جاهزة، اضغط الزر ثم «إرسال».</p>${mail ? `<p style="text-align:center;font-weight:700;margin:6px 0;"><bdi dir="ltr">${esc(mail)}</bdi></p>` + link("tellMail", `mailto:${mail}?subject=${encodeURIComponent("تم قبول حسابك في جذور")}&body=${encodeURIComponent(txt.replace(/\n/g, "\r\n"))}`, "✉️ إرسال الإيميل", "") : `<div class="warn">لم يكتب إيميلاً صحيحاً.</div>`}${wa ? link("tellWa", `https://wa.me/${wa}?text=${encodeURIComponent(txt)}`, "إرسال بواتساب", "btn-soft") : ""}`);
@@ -1556,7 +1707,7 @@
     async function cloudReset(id) {
       const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !m.info || !confirm(`إنشاء كلمة مرور جديدة لـ «${memberName(m)}»؟ لن تعمل القديمة.`)) return;
       const pw = randomCode(12).toLowerCase(), ok = await cloudDo(async () => {
-        const l = await loginOf(m.info.phone), k = await kdf(pw, l.id), pair = await newPair();
+        const l = m.info.login ? acctOf(m.info.login) : await loginOf(m.info.phone), k = await kdf(pw, l.id), pair = await newPair();
         const g = await grantFor(pair.pub, m.info.person, memberName(m));
         await account({ action: "reset_password", member: id, password: k.proof, pub_key: pair.pub, priv_wrapped: await box(k.wrap, { priv: pair.jwk }, "mk"), grant_box: g }, true); await trustKey(m, pair.pub, g); return 1;
       });
@@ -1603,7 +1754,7 @@
       return `<div class="card"><h2>☁️ الشجرة المشتركة</h2><p>${cloudReady ? "كل ما تضيفه، حتى الصور، يُقفل في هاتفك ثم يُحفظ، ولا يفتحه إلا من وافقت عليه. الخادم نفسه لا يستطيع قراءته. لا يرى الأعضاء الهواتف ولا مصادر المعلومات ولا ميلاد من هم دون 18." : "بيانات هذا الهاتف لم تُرفع بعد."}</p>
           ${cloudReady ? "" : `<button class="btn btn-block" style="margin-bottom:8px;" onclick="cloudStart(false)">رفع الشجرة الآن</button>`}
           <div class="row2">${b("تحديث الآن", "cloudSync();cloudLoadAdmin()")}${b("حسابي وكلمة المرور", "cloudAccountSheet()")}</div>
-          <p style="margin:10px 0 0;">الصندوق وطلبات المساعدة والاقتراحات ما زالت في هاتفك وحدك، ولا تظهر للأعضاء.</p></div>
+          <p style="margin:10px 0 0;">يرى الأعضاء الصندوق والمساعدة أيضاً، دون أسماء المساهمين أو أصحاب الطلبات. ما يرسلونه يصلك عندما تفتح التطبيق.</p></div>
         ${pend.length ? `<div class="card"><h2>🙋 طلبات تسجيل (${pend.length})</h2>${pend.map(m => {
           const a = m.info; if (!a) return `<div class="req-card"><h3>طلب غير مقروء</h3>${b("حذف", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div>`;
           const hit = a.rel ? null : matchAnswers(a), person = people[approvePick[m.user_id]] ? approvePick[m.user_id] : hit && hit.id, taken = person && M.some(x => x !== m && x.info && x.info.person === person);
@@ -1744,7 +1895,7 @@
         ${cloudOn ? "</fieldset>" : ""}
         <h2>بيانات الدخول</h2>
         ${field("gPhone", "رقم هاتفك", 'inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right;"')}
-        ${cloudOn ? field("gMail", "إيميلك (ليصلك خبر القبول)", `type="email" maxlength="120" autocomplete="email" ${ltr}`) : ""}
+        ${cloudOn ? field("gMail", "إيميلك (للدخول وخبر القبول)", `type="email" maxlength="120" autocomplete="email" ${ltr}`) : ""}
         ${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}
         ${field("gPass2", "أعد كتابة كلمة المرور", 'type="password" autocomplete="new-password"')}
         <button class="btn btn-block">إرسال طلب التسجيل</button>
@@ -1754,13 +1905,13 @@
       const e2e = `<h2 style="margin-top:0;">تفعيل التشفير</h2><p class="hint" style="margin-bottom:12px;">اختر كلمة مرور قوية. ستُقفل بها الشجرة في هاتفك قبل أن تُرسل، ولن يعرفها الخادم. يمكنك إعادة كتابة كلمتك الحالية إن كانت قوية.</p>${pass2}<button class="btn btn-block">تفعيل التشفير</button>`;
       const who = `<div class="seg"><button type="button" class="${gateMode === "mforgot" ? "active" : ""}" onclick="gateMode='mforgot';renderGate()">أنا عضو</button><button type="button" class="${gateMode === "forgot" ? "active" : ""}" onclick="gateMode='forgot';renderGate()">أنا الأدمن</button></div>`;
       const last = gateMode === "mforgot" ? resetSaved() : "";
-      const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك", `inputmode="tel" autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
+      const mforgot = `<p class="hint" style="margin-bottom:12px;">اختر كلمة مرور جديدة. ستعمل بعد أن يوافق الأدمن.</p>${last ? `<div class="warn">لديك طلب سابق ينتظر الأدمن. رمزه: <b dir="ltr">${esc(last)}</b></div>` : ""}${field("gPhone", "رقم هاتفك أو إيميلك", `autocomplete="username" ${ltr}`)}${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إرسال الطلب إلى الأدمن</button>`;
       const cloudForgot = `<p class="hint" style="margin-bottom:12px;">اكتب رمز الاسترداد الذي حفظته على الورقة.</p>${field("gEmail", "إيميل الأدمن", `type="email" autocomplete="username" ${ltr}`)}${field("gRec", "رمز الاسترداد", `autocomplete="off" ${ltr}`)}${pass2}<button class="btn btn-block">تغيير ودخول</button>`;
       const tabs = adminSide || gateMode === "e2e" ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
       document.getElementById("gateBody").innerHTML = `
         <div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${gateMode === "admin" ? "دخول الأدمن" : ["forgot", "mforgot"].includes(gateMode) ? "نسيت كلمة المرور" : "خاص بأفراد العائلة"}</p></div>
         <div class="gate-card">
-          ${done === "reset" ? `<div class="gate-ok"><div>📞</div><h2>اتصل بالأدمن الآن</h2><p class="hint">اقرأ له هذا الرمز في مكالمة. بعد موافقته ادخل بكلمة مرورك الجديدة.</p><p class="code" id="rstCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(resetSaved())}</p><p class="hint">الطلب صالح 3 أيام. إن كان رقمك غير مسجل فلن يظهر الطلب عند الأدمن.</p></div>` : done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">${cloudOn ? "سيصلك إيميل عند قبولك. بعدها ادخل برقم هاتفك وكلمة مرورك." : "بعد الموافقة ادخل برقم هاتفك وكلمة مرورك."}</p></div>` : `${cloudOn && ["forgot", "mforgot"].includes(gateMode) ? who : tabs}
+          ${done === "reset" ? `<div class="gate-ok"><div>📞</div><h2>اتصل بالأدمن الآن</h2><p class="hint">اقرأ له هذا الرمز في مكالمة. بعد موافقته ادخل بكلمة مرورك الجديدة.</p><p class="code" id="rstCode" dir="ltr" style="text-align:center;font-size:24px;letter-spacing:2px;user-select:all;margin:14px 0;">${esc(resetSaved())}</p><p class="hint">الطلب صالح 3 أيام. إن كان رقمك غير مسجل فلن يظهر الطلب عند الأدمن.</p></div>` : done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">${cloudOn ? "سيصلك إيميل عند قبولك. بعدها ادخل برقم هاتفك أو إيميلك وكلمة مرورك." : "بعد الموافقة ادخل برقم هاتفك وكلمة مرورك."}</p></div>` : `${cloudOn && ["forgot", "mforgot"].includes(gateMode) ? who : tabs}
           <form onsubmit="${cloudOn ? "cloudSubmit" : "gateSubmit"}(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "e2e" ? e2e : gateMode === "mforgot" ? mforgot : gateMode === "forgot" ? (cloudOn ? cloudForgot : forgot) : gateMode === "login" ? login : reg}</form>`}
           ${gatePreview ? `<button class="gate-link" onclick="closePreview()">إنهاء التجربة والعودة إلى الإدارة</button>`
             : gateMode === "e2e" ? "" : done || adminSide ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
@@ -2021,7 +2172,9 @@
       };
     }
     function saveFund() {
+      if (cloudMember) return saveMemberFund();
       if (!canWrite()) return false;
+      cloudSoon();
       mirrorSoon();
       try { localStorage.setItem(FUND_KEY, JSON.stringify(fund)); return true; }
       catch { document.getElementById("saveWarn").classList.add("show"); return false; }
@@ -2032,13 +2185,14 @@
       return n > 0 && n < 1e13 ? n : 0;
     }
     function money(n) { return `${n < 0 ? "-" : ""}${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 })} ${esc(fund.currency)}`; }
-    function balance(purpose) { return Math.round(fund.tx.filter(t => t.status === "ok" && t.purpose === purpose).reduce((s, t) => s + (t.type === "in" ? t.amount : -t.amount), 0) * 100) / 100; }
+    function balance(purpose) { if (cloudMember) return Number(fund.view?.bal?.[purpose]) || 0; return Math.round(fund.tx.filter(t => t.status === "ok" && t.purpose === purpose).reduce((s, t) => s + (t.type === "in" ? t.amount : -t.amount), 0) * 100) / 100; }
     function fundPending() { return fund.tx.filter(t => t.status === "pending"); }
     function updateFundBtn() {}
     function myId() { return session ? session.id : "local"; }
 
     let fundArg = null;
     function openFund(mode = "view", arg = null) {
+      if (cloudMember && !fund.view) return toast("لم يجهز الأدمن الصندوق بعد");
       if (currentRole !== "admin" && ["in", "out", "setup", "publish"].includes(mode)) return;
       fundMode = mode; fundArg = arg;
       if (["need", "offer", "respond", "publish"].includes(mode)) renderAidForm(); else if (["pledge", "volunteer"].includes(mode)) renderSupportForm(); else if (mode === "perks") renderPerks(); else renderFund();
@@ -2063,7 +2217,7 @@
       const casePick = cases.length ? `<div class="field"><label for="fdAid">مخصص لحالة</label><select id="fdAid" onchange="if(this.value)document.getElementById('fdPurpose').value='family'"><option value="">عام، دون تخصيص</option>${cases.map(a => `<option value="${a.id}">${esc(`${a.sub} (${a.who})`)}</option>`).join("")}</select></div>` : "";
       const amount = `<div class="field"><label for="fdAmount">المبلغ (${esc(fund.currency)})</label><input id="fdAmount" required inputmode="decimal" autocomplete="off" /></div>`;
       if (fundMode === "give") {
-        const me = session && auth.accounts.find(a => a.id === session.id);
+        const me = session && accs().find(a => a.id === session.id);
         box.innerHTML = `${head("تسجيل مساهمة")}<p class="hint" style="margin-bottom:12px;">سجّلها بعد أن ترسل المبلغ. تُضاف إلى الرصيد عندما يؤكد الأدمن وصولها.</p>
           <form onsubmit="submitTx(event,'give')">${target ? `${amount}<input type="hidden" id="fdPurpose" value="family" /><input type="hidden" id="fdAid" value="${target.id}" /><p class="hint" style="margin-bottom:12px;">مخصصة لحالة: <b>${esc(target.sub)}</b></p>` : `<div class="row2">${amount}${purpose}</div>`}
           <div class="field"><label for="fdName">اسمك</label><input id="fdName" required value="${esc(me ? me.name : "")}" /></div>
@@ -2184,6 +2338,7 @@
     }
     // أثر الشهر: مجاميع فقط، دون أي اسم
     function monthReport() {
+      if (cloudMember) { const r = fund.view?.rep, n = k => r && r.m === monthKey() ? Number(r[k]) || 0 : 0; return { inn: n("inn"), out: n("out"), givers: n("givers"), done: n("done") }; }
       const m = monthKey(), tx = fund.tx.filter(t => t.status === "ok" && monthKey(new Date(t.date)) === m), sum = f => tx.filter(f).reduce((n, t) => n + t.amount, 0);
       return { inn: sum(t => t.type === "in"), out: sum(t => t.type === "out"), givers: tx.filter(t => t.type === "in").length, done: fund.aids.filter(a => a.kind === "need" && a.status === "done" && a.closed && monthKey(new Date(a.closed)) === m).length };
     }
@@ -2199,11 +2354,11 @@
       else prompt("انسخ التقرير:", txt);
     }
     function volunteerHtml() {
-      const x = fund.volunteers.find(v => v.by === myId()), n = fund.volunteers.length;
+      const x = fund.volunteers.find(v => v.by === myId()), n = cloudMember ? Number(fund.view?.vols) || 0 : fund.volunteers.length;
       return `<div class="sup"><b>${x ? "أنت من متطوعي العائلة" : "ساعد بوقتك أو خبرتك"}</b><br/>${x ? `سجلت: ${x.cats.map(c => AID[c][1]).join("، ")}. يتصل بك الأدمن عند الحاجة.` : "سجّل ما تستطيع تقديمه، ويتصل بك الأدمن عندما يحتاجه أحد."}${n > 1 ? `<br/>عدد المتطوعين في العائلة: ${n}.` : ""}<button class="btn ${x ? "btn-soft" : ""} btn-block" onclick="openFund('volunteer')">${x ? "تعديل" : "سجّلني متطوعاً"}</button></div>`;
     }
     function renderSupportForm() {
-      const box = document.getElementById("fundBody"), me = session && auth.accounts.find(x => x.id === session.id), self = me ? me.name : meId() ? people[meId()].name : "";
+      const box = document.getElementById("fundBody"), me = session && accs().find(x => x.id === session.id), self = me ? me.name : meId() ? people[meId()].name : "";
       const head = t => `<div class="sheet-head"><h2 style="font-size:17px;">${t}</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('fundModal')">✕</button></div>`, back = `<button type="button" class="btn btn-soft" onclick="openFund()">رجوع</button>`;
       if (fundMode === "pledge") {
         const x = myPledge() || {};
@@ -2271,7 +2426,7 @@
     function careAdd(id) { if (currentRole !== "admin" || !people[id]) return; fund.care[id] = { ...(fund.care[id] || {}), add: true, off: false }; saveFund(); renderAdmin(); toast("تمت الإضافة"); }
     function renderTodayIfOpen() { const m = document.getElementById("todayModal"); if (m.classList.contains("open")) { const sh = m.querySelector(".sheet"), t = sh.scrollTop; renderToday(); sh.scrollTop = t; } }
     function todaySupport() {
-      if (cloudMember) return "";
+      if (cloudMember && !fund.view) return "";
       const x = myPledge(), late = careList().filter(c => !c.last || Date.now() - c.last >= CARE_DAYS * DAY).slice(0, 2);
       return `${late.length ? `<div class="td"><h3>من يطمئن عليهم اليوم؟</h3>مكالمة قصيرة تفرحهم.${late.map(c => careRow(c)).join("")}</div>` : ""}
         ${pledgeDue(x) ? `<div class="td"><h3>مساهمتك الشهرية</h3>حان موعد مساهمة ${money(x.amount)} لـ${PURPOSE[x.purpose]}.<div class="row2" style="margin-top:8px;"><button class="btn" onclick="closeModal('todayModal');openFund('give','pledge:${x.id}')">أرسلت المبلغ</button><button class="btn btn-soft" onclick="skipPledge()">ليس هذا الشهر</button></div></div>` : ""}`;
@@ -2297,13 +2452,14 @@
       fund.tx.forEach(t => {
         if (t.type !== "in" || t.status !== "ok" || t.date < since) return;
         // ما سجله الأدمن نقداً يُنسب إلى الحساب إن طابق اسمه حساباً واحداً
-        const same = auth.accounts.filter(a => normalizeName(a.name) === normalizeName(t.name));
-        const id = auth.accounts.some(a => a.id === t.by) ? t.by : same.length === 1 ? same[0].id : null;
+        const same = accs().filter(a => normalizeName(a.name) === normalizeName(t.name));
+        const id = accs().some(a => a.id === t.by) ? t.by : same.length === 1 ? same[0].id : null;
         if (id) m[id] = (m[id] || 0) + t.amount;
       });
       return Object.entries(m).sort((a, b) => b[1] - a[1]);
     }
     function levelOf(accId) {
+      if (cloudMember) return fund.perksOff ? 0 : fund.view?.level || 0;
       if (fund.perksOff) return 0;
       const list = donorTotals(), top = list.length && list[0][0] === accId;
       return top || fund.grants.includes(accId) ? 2 : list.some(x => x[0] === accId) ? 1 : 0;
@@ -2319,8 +2475,9 @@
       applyLook(); renderPerks();
     }
     function hasGold(personId) {
+      if (cloudMember) return !fund.perksOff && (personId === cs?.person ? fund.frames.includes(session.id) && levelOf() === 2 : (fund.view?.gold || []).includes(personId));
       if (!fund.frames.length || fund.perksOff) return false;
-      return auth.accounts.some(a => a.personId === personId && a.status === "active" && fund.frames.includes(a.id) && levelOf(a.id) === 2);
+      return accs().some(a => a.personId === personId && a.status === "active" && fund.frames.includes(a.id) && levelOf(a.id) === 2);
     }
     function toggleFrame() {
       if (!session || session.role === "admin" || myLevel() < 2) return;
@@ -2339,6 +2496,7 @@
       box.innerHTML = `<div class="sheet-head"><h2 style="font-size:17px;">⭐ مزايا الداعمين</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('fundModal')">✕</button></div>
         <p class="hint" style="margin-bottom:12px;">الداعم: من وصلت له مساهمة خلال 12 شهراً. الداعم الأكبر: صاحب أعلى مجموع في المدة نفسها.</p>
         <div class="perk"><h3>لون التطبيق</h3><div class="looks">${Object.entries(LOOKS).map(([k, v]) => `<button class="${k === cur ? "on" : ""}" onclick="setLook('${k}')"><i style="background:${v[1]};">${v[2] > l ? "🔒" : k === cur ? "✓" : ""}</i>${v[0]}</button>`).join("")}</div></div>
+        <div class="perk ${canSave() ? "" : "off"}"><h3>${canSave() ? "" : "🔒 "}حفظ الشجرة وطباعتها</h3>تختفي العلامة المكتوبة باسمك، وتستطيع طباعة الشجرة أو حفظها PDF.${canSave() ? "" : `<br/><small>تُفتح للمشترك الشهري بعد تأكيد وصول مساهمته، وللداعم الأكبر</small>`}</div>
         ${perk(1, "شهادة شكر", "صورة باسمك تحفظها أو تشاركها، دون ذكر المبلغ.", `<button class="btn btn-soft btn-block" onclick="makeCertificate()">إنشاء الشهادة</button>`)}
         ${perk(2, "إطار ذهبي في الشجرة", "يظهر حول بطاقتك لكل العائلة، وتخفيه متى شئت.", adm ? `<br/><small>يفعّله العضو من حسابه.</small>` : `<button class="btn btn-soft btn-block" onclick="toggleFrame()">${framed ? "إخفاء الإطار" : "إظهار الإطار"}</button>`)}
         ${perk(2, "كتاب العائلة", "عرض الكتاب وتنزيله بعنوان تختاره، دون هواتف أو ميلاد الصغار.", `<div class="field" style="margin:8px 0 0;"><input id="pkTitle" placeholder="كتاب عائلة ..." aria-label="عنوان الكتاب" /></div><button class="btn btn-soft btn-block" onclick="openPerkBook()">عرض الكتاب</button>`)}
@@ -2353,7 +2511,8 @@
     const PERK_MSG = "رسالة من الداعم الأكبر";
     function sendPerkMessage() {
       const text = document.getElementById("pkMsg").value.trim(); if (myLevel() < 2 || !text) return toast("اكتب رسالتك أولاً");
-      const acc = session && auth.accounts.find(a => a.id === session.id), now = new Date();
+      const acc = session && accs().find(a => a.id === session.id), now = new Date();
+      if (cloudMember) { if (memberSend([{ t: "sug", x: { id: newId("S"), category: PERK_MSG, text: text.slice(0, 140), dateStr: now.toLocaleDateString("ar-EG") } }])) { renderPerks(); toast("أُرسلت رسالتك إلى الأدمن"); } return; }
       suggestionsList.unshift({ id: newId("S"), name: acc ? acc.name : "الأدمن", category: PERK_MSG, roleLabel: acc ? "داعم" : "أدمن", text: text.slice(0, 140), dateStr: now.toLocaleDateString("ar-EG"), reviewed: false });
       saveAll(); updatePendingDot(); renderAdmin(); renderPerks(); toast("وصلت رسالتك إلى الأدمن");
     }
@@ -2363,7 +2522,7 @@
     }
     async function makeCertificate() {
       if (myLevel() < 1) return;
-      const acc = session && auth.accounts.find(a => a.id === session.id), name = acc ? acc.name : meId() ? people[meId()].name : "داعم العائلة", top = acc && levelOf(acc.id) === 2;
+      const acc = session && accs().find(a => a.id === session.id), name = acc ? acc.name : meId() ? people[meId()].name : "داعم العائلة", top = acc && levelOf(acc.id) === 2;
       try { await document.fonts.load('800 60px Cairo', 'شكر'); } catch {}
       const c = document.createElement("canvas"); c.width = 1200; c.height = 850;
       const x = c.getContext("2d"), t = (txt, y, size, color, w = 800) => { x.fillStyle = color; x.font = `${w} ${size}px Cairo, sans-serif`; x.fillText(txt, 600, y, 1000); };
@@ -2381,9 +2540,9 @@
       }, "image/png");
     }
     function togglePerks() { if (currentRole !== "admin") return; fund.perksOff = !fund.perksOff; saveFund(); applyLook(); renderAdmin(); toast(fund.perksOff ? "أُوقفت المزايا" : "فُعّلت المزايا"); }
-    function toggleGrant(id) { if (currentRole !== "admin" || !auth.accounts.some(a => a.id === id)) return; fund.grants = fund.grants.includes(id) ? fund.grants.filter(x => x !== id) : [...fund.grants, id]; saveFund(); renderAdmin(); }
+    function toggleGrant(id) { if (currentRole !== "admin" || !accs().some(a => a.id === id)) return; fund.grants = fund.grants.includes(id) ? fund.grants.filter(x => x !== id) : [...fund.grants, id]; saveFund(); renderAdmin(); }
     function perksAdminHtml() {
-      const list = donorTotals(), nm = id => esc(auth.accounts.find(a => a.id === id)?.name || ""), act = auth.accounts.filter(a => a.status === "active");
+      const list = donorTotals(), nm = id => esc(accs().find(a => a.id === id)?.name || ""), act = accs().filter(a => a.status === "active");
       return `<p>${list.length ? `الداعم الأكبر الآن: <b>${nm(list[0][0])}</b> (${money(list[0][1])} في 12 شهراً). تراه أنت وحده.` : "لا يوجد داعم بحساب مسجل بعد."}</p>
         ${act.length ? `<p>امنح المزايا كاملة لمن تريد تكريمه بغير المال:</p>${act.map(a => `<div class="tx"><div><strong>${esc(a.name)}</strong></div><button class="btn ${fund.grants.includes(a.id) ? "btn-success" : "btn-soft"}" style="min-height:36px;padding:4px 12px;" onclick="toggleGrant('${a.id}')">${fund.grants.includes(a.id) ? "✓ ممنوحة" : "منح"}</button></div>`).join("")}` : ""}
         <button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="togglePerks()">${fund.perksOff ? "تفعيل المزايا" : "إيقاف المزايا"}</button>`;
@@ -2392,7 +2551,7 @@
     /* ===== طلبات المساعدة وعروضها =====
        الاسم والهاتف والتفاصيل للأدمن فقط. الأعضاء يرون نص النشر الذي يكتبه الأدمن. */
     function saveAid(msg) { if (!saveFund()) return; afterFund(msg); }
-    function aidCollected(id) { return fund.tx.filter(t => t.aid === id && t.type === "in" && t.status === "ok").reduce((n, t) => n + t.amount, 0); }
+    function aidCollected(id) { if (cloudMember) return Number(fund.view?.got?.[id]) || 0; return fund.tx.filter(t => t.aid === id && t.type === "in" && t.status === "ok").reduce((n, t) => n + t.amount, 0); }
     function aidHead(a) {
       return `<div class="aid-top"><strong>${AID[a.cat][0]} ${esc(a.sub)}</strong><span class="tag">${a.kind === "need" ? "طلب" : "عرض"}</span>${a.urgent ? `<span class="tag hot">عاجل</span>` : ""}${a.city ? `<span class="tag">${esc(a.city)}</span>` : ""}</div>`;
     }
@@ -2405,7 +2564,7 @@
     function aidExpired(a) { return Boolean(a.expiry) && a.expiry < new Date().toISOString().slice(0, 7); }
     function aidListHtml() {
       const open = fund.aids.filter(a => a.status === "open" && !aidExpired(a)).sort((a, b) => b.urgent - a.urgent || b.date - a.date);
-      const mine = fund.aids.filter(a => a.by === myId() && ["pending", "private"].includes(a.status)), done = fund.aids.filter(a => a.status === "done" && a.kind === "need").length;
+      const mine = fund.aids.filter(a => a.by === myId() && ["pending", "private"].includes(a.status)), done = cloudMember ? Number(fund.view?.done) || 0 : fund.aids.filter(a => a.status === "done" && a.kind === "need").length;
       return `<h3 class="fund-h">مساعدة العائلة</h3>
         <div class="row2" style="margin-bottom:12px;"><button class="btn" onclick="openFund('need')">أحتاج مساعدة</button><button class="btn btn-gold" onclick="openFund('offer')">أقدّم مساعدة</button></div>
         ${open.map(a => `<div class="aid">${aidHead(a)}${a.pub ? `<div>${esc(a.pub)}</div>` : ""}${aidMed(a)}${aidGoal(a)}
@@ -2415,7 +2574,7 @@
     }
     let aidCat = "";
     function renderAidForm() {
-      const box = document.getElementById("fundBody"), a = fund.aids.find(x => x.id === fundArg), me = session && auth.accounts.find(x => x.id === session.id);
+      const box = document.getElementById("fundBody"), a = fund.aids.find(x => x.id === fundArg), me = session && accs().find(x => x.id === session.id);
       const head = t => `<div class="sheet-head"><h2 style="font-size:17px;">${t}</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('fundModal')">✕</button></div>`;
       const back = `<button type="button" class="btn btn-soft" onclick="openFund()">رجوع</button>`;
       const who = `<div class="row2"><div class="field"><label for="adContact">اسمك</label><input id="adContact" required value="${esc(me ? me.name : "")}" /></div><div class="field"><label for="adPhone">هاتفك</label><input id="adPhone" required inputmode="tel" dir="ltr" style="text-align:right;" value="${esc(me ? me.phone : "")}" /></div></div>`;
@@ -2633,6 +2792,7 @@
       const roleLabel = currentRole === "admin" ? "أدمن" : (currentRole === "branch" ? "مشرف فرع" : "عضو عائلة");
       const now = new Date();
       const dateStr = now.toLocaleDateString("ar-EG") + " " + now.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+      if (cloudMember) { if (memberSend([{ t: "sug", x: { id: newId("S"), category, text: text.slice(0, 2000), dateStr } }])) { closeModal("suggestionModal"); toast("شكراً لك! أُرسل اقتراحك إلى الأدمن"); } return; }
       suggestionsList.unshift({
         id: "S" + Date.now().toString(36).toUpperCase(),
         name, category, roleLabel, text, dateStr, reviewed: false
@@ -3091,6 +3251,7 @@
     }
 
     function printTree() {
+      if (!canSave()) return saveDenied();
       fitToScreen();
       toast("جاري فتح نافذة الطباعة / حفظ PDF...");
       setTimeout(() => window.print(), 250);
@@ -4504,7 +4665,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 46, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 48, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
