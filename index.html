@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src 'none'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src https://ysmsmduvixznyegprkbs.supabase.co; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'" />
   <meta name="referrer" content="no-referrer" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -689,6 +689,11 @@
     .sec-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13.5px; line-height: 1.6; }
     .sec-row b { display: block; font-weight: 800; } .sec-row > span:first-child { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; font-weight: 800; background: #fef3c7; color: #92400e; }
     .sec-row.ok > span:first-child { background: #dcfce7; color: #065f46; }
+
+    /* ===== v42: الشجرة المشتركة ===== */
+    body.member .fund-btn, body.member .sug-btn, body.member .nav-btn[data-tab="admin"] { display: none !important; }
+    body.member nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
+    .sync-bad { color: #fde68a; }
   </style>
 </head>
 <body>
@@ -1049,7 +1054,7 @@
     }
     function mirrorData() { return { people, requests, members, newsList, suggestionsList, auditLog: auditLog.slice(0, 5), auth, fund, bk, today, looks, at: Date.now() }; }
     function mirrorNow() {
-      if (!mirrorReady || !mirrorDb) return;
+      if (!mirrorReady || !mirrorDb || !canWrite()) return;
       try { mirrorDb.transaction("m", "readwrite").objectStore("m").put(JSON.stringify(mirrorData()), "all"); } catch {}
     }
     function mirrorSoon() { clearTimeout(mirrorTimer); mirrorTimer = setTimeout(mirrorNow, 150); }
@@ -1060,13 +1065,13 @@
       let m = null;
       if (mirrorDb && storeWasEmpty) m = await new Promise(res => { try { const r = mirrorDb.transaction("m").objectStore("m").get("all"); r.onsuccess = () => { try { res(JSON.parse(r.result)); } catch { res(null); } }; r.onerror = () => res(null); } catch { res(null); } });
       const next = m && cleanPeople(m.people), touched = auditLog.length > 0;
-      if (next && !touched) {
+      if (next && !touched && !(cloudOn && cs)) {
         people = next; requests = m.requests || []; members = m.members || members; newsList = m.newsList || newsList; suggestionsList = m.suggestionsList || []; auditLog = m.auditLog || [];
         auth = { ...auth, ...(m.auth || {}) }; fund = cleanFund(m.fund); bk = { ...bk, ...(m.bk || {}) }; today = { ...today, ...(m.today || {}) }; looks = m.looks || {};
         breakCycles(); syncFamilyLinks(); rootId = null; focusId = people[meId()] ? meId() : people[focusId] ? focusId : Object.keys(people)[0];
         mirrorReady = true;
-        saveAll(); saveAuth(); saveFund(); saveBk(); saveToday();
-        if (auth.enabled) { logout(); } else { renderAll(); renderTree(true); toast("استعدنا بياناتك من نسخة الحماية"); }
+        forceWrite = true; saveAll(); saveAuth(); saveFund(); saveBk(); saveToday(); forceWrite = false;
+        if (cloudOn) { /* تُعرض بعد دخول الأدمن */ } else if (auth.enabled) { logout(); } else { renderAll(); renderTree(true); toast("استعدنا بياناتك من نسخة الحماية"); }
       }
       mirrorReady = true;
     }
@@ -1076,6 +1081,8 @@
       return old.slice(0, -1).map((a, i) => ({ ...a, snapshot: old[i + 1].snapshot })).filter(a => a.snapshot);
     }
     function saveAll() {
+      if (!canWrite()) return true; // شجرة العضو لا تُكتب في هاتفه
+      cloudSoon();
       const write = log => {
         localStorage.setItem(STORE_KEY, JSON.stringify(people));
         localStorage.setItem(REQ_KEY, JSON.stringify(requests));
@@ -1137,7 +1144,7 @@
         }
       } catch {}
       // حذف الصور التي لم يعد يشير إليها أي سجل أو نسخة تراجع
-      if (!storeCorrupt) {
+      if (!storeCorrupt && !cloudOn) {
         const used = JSON.stringify([people, requests, auditLog]);
         Object.keys(photoCache).forEach(id => { if (!used.includes(`"${id}"`)) dropPhoto(id); });
       }
@@ -1232,6 +1239,238 @@
     }
     function extractYear(s) { const m = latinDigits(s).match(/\d{4}/); return m ? parseInt(m[0], 10) : 9999; }
     function trunc(s, n = 18) { return s && s.length > n ? s.slice(0, n - 1) + "…" : (s || ""); }
+
+    /* ===== الشجرة المشتركة على الخادم =====
+       الخادم هو من يقرر من يرى ماذا. المفتاح أدناه عام بطبيعته ولا يفتح شيئاً وحده. */
+    const CLOUD_URL = "https://ysmsmduvixznyegprkbs.supabase.co", CLOUD_KEY = "sb_publishable_wzae35q1sh0fcMfCdtz1PA_BcIflvkV";
+    const cloudOn = location.hostname === "rkana.github.io" || Boolean(window.__cloudTest);
+    const CS_KEY = "juzoor_cloud_v42", CSENT_KEY = "juzoor_cloud_sent_v42";
+    let cs = cloudOn ? loadJson(CS_KEY) : null; // {access, refresh, exp, role, person, name}
+    let sent = cloudOn ? { p: {}, photos: {}, news: "", rev: -1, ...(loadJson(CSENT_KEY) || {}) } : null;
+    let cloudMember = false, cloudBusy = null, cloudTimer = null, cloudState = "", cloudAdmin = { members: [], invites: [] }, cloudReady = false, refreshing = null;
+    let forceWrite = false;
+    // مع الشجرة المشتركة لا يكتب في هذا الهاتف إلا الأدمن بعد دخوله
+    function canWrite() { return !cloudOn || forceWrite || Boolean(cs && session && session.role === "admin"); }
+    function saveCs() { try { cs ? localStorage.setItem(CS_KEY, JSON.stringify(cs)) : localStorage.removeItem(CS_KEY); } catch {} }
+    function saveSent() { try { localStorage.setItem(CSENT_KEY, JSON.stringify(sent)); } catch {} }
+    class CloudError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+    async function cloudFetch(path, { method = "POST", body, token = true, headers = {}, raw = false } = {}) {
+      if (token) await freshToken();
+      let r;
+      try { r = await fetch(CLOUD_URL + path, { method, headers: { apikey: CLOUD_KEY, ...(token && cs ? { Authorization: "Bearer " + cs.access } : {}), ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...headers }, body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body) }); }
+      catch { throw new CloudError(0, "لا يوجد اتصال بالإنترنت."); }
+      if (raw && r.ok) return r;
+      const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch {}
+      if (!r.ok) throw new CloudError(r.status, (j && (j.error || j.msg || j.message)) || "تعذر الاتصال بالخادم.");
+      return j;
+    }
+    const rpc = (name, args = {}) => cloudFetch("/rest/v1/rpc/" + name, { body: args });
+    const account = (body, token = false) => cloudFetch("/functions/v1/account", { body, token });
+    function takeToken(j) { cs = { ...(cs || {}), access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 }; saveCs(); }
+    async function freshToken() {
+      if (!cs) throw new CloudError(401, "انتهت الجلسة.");
+      if (cs.exp - Date.now() > 60000) return;
+      refreshing ||= (async () => {
+        try { takeToken(await cloudFetch("/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: cs.refresh }, token: false })); }
+        catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) { cloudKick("انتهت الجلسة. ادخل من جديد."); throw new CloudError(401, "انتهت الجلسة."); } throw e; }
+        finally { refreshing = null; }
+      })();
+      return refreshing;
+    }
+    // آخر 8 أرقام تجعل 0944... و+963944... حساباً واحداً (الخادم يفعل الشيء نفسه)
+    function loginEmail(v) { v = latinDigits(v).trim(); return v.includes("@") ? v.toLowerCase() : `p${v.replace(/\D/g, "").slice(-8)}@members.juzoor.invalid`; }
+    const PKEYS = ["name", "gender", "birth", "death", "place", "phone", "cemetery", "graveNo", "note", "photo", "nick", "source", "sure", "father", "mother", "spouses", "children", "stories"];
+    function cloudPerson(p) { const o = {}; PKEYS.forEach(k => { const v = p[k]; if (v && (!Array.isArray(v) || v.length)) o[k] = v; }); return o; }
+    function mark(p) { let a = 2166136261, b = 5381; for (const c of JSON.stringify(cloudPerson(p))) { const x = c.charCodeAt(0); a = Math.imul(a ^ x, 16777619); b = (Math.imul(b, 33) + x) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
+    function setCloudState(v) { cloudState = v; const h = document.getElementById("headStats"); if (h && !document.body.classList.contains("locked")) h.innerHTML = headText(); }
+    function headText() {
+      const n = `${Object.keys(people).length} فرد في العائلة`;
+      if (!cloudOn || !cs) return n;
+      if (cloudMember) return n;
+      return `${Object.keys(people).length} فرد${{ ok: " • محفوظ ✓", busy: " • جارٍ الحفظ...", wait: ` • <span class="sync-bad">بانتظار الإنترنت</span>`, err: ` • <span class="sync-bad">تعذر الحفظ</span>`, paused: ` • <span class="sync-bad">لم تُرفع بعد</span>` }[cloudState] || ""}`;
+    }
+    function isDemo() { const k = Object.keys(people); return k.length === 0 || (k.every(id => demoPeople[id]) && k.every(id => people[id].name === demoPeople[id].name)); }
+
+    // الأدمن: كل حفظ يُرفع تلقائياً، والمتغير فقط
+    function cloudSoon() { if (!cloudOn || !cs || cloudMember || !cloudReady) return; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudSync(), 900); }
+    function cloudSync() { return cloudBusy ||= doSync().finally(() => { cloudBusy = null; }); }
+    async function doSync() {
+      if (!cs || !cloudReady) return;
+      try {
+        if (!cloudMember) {
+          const changed = Object.keys(people).filter(id => sent.p[id] !== mark(people[id])), removed = Object.keys(sent.p).filter(id => !people[id]);
+          if (removed.length >= 5 && removed.length > Object.keys(sent.p).length * 0.3 && !confirm(`سيُحذف ${removed.length} من الأفراد من شجرة العائلة عند الجميع. متابعة؟\n\nإلغاء = استعادة النسخة الموجودة على الخادم`)) { sent.rev = -1; await pullTree(true); setCloudState("ok"); return; }
+          if (changed.length || removed.length || sent.news !== JSON.stringify(newsList)) setCloudState("busy");
+          // الصور قبل الأسماء حتى لا يرى عضو صورة ناقصة
+          const need = new Set(); changed.forEach(id => [people[id].photo, ...(people[id].stories || []).map(x => x.photo)].forEach(x => { if (x && photoCache[x] && !sent.photos[x]) need.add(x); }));
+          for (const id of need) { await cloudFetch(`/storage/v1/object/photos/${id}`, { body: dataBlob(photoCache[id]), headers: { "x-upsert": "true", "Content-Type": "image/jpeg" } }); sent.photos[id] = 1; saveSent(); }
+          const before = sent.rev; let rev = before, calls = 0;
+          for (let i = 0; i < Math.max(changed.length, removed.length); i += 100) {
+            const part = changed.slice(i, i + 100), marks = {}, data = {}; part.forEach(id => { marks[id] = mark(people[id]); data[id] = cloudPerson(people[id]); });
+            const gone = removed.slice(i, i + 100);
+            rev = await rpc("save_people", { changed: data, removed: gone }); calls++;
+            Object.assign(sent.p, marks); gone.forEach(id => delete sent.p[id]); saveSent();
+          }
+          const news = JSON.stringify(newsList);
+          if (sent.news !== news) { await rpc("save_news", { items: newsList }); sent.news = news; calls++; rev++; }
+          if (calls && rev === before + calls) { sent.rev = rev; saveSent(); }
+        }
+        if (await rpc("get_rev") !== sent.rev) await pullTree();
+        setCloudState("ok");
+      } catch (e) {
+        if (e.status === 403 || e.status === 401) return cloudRecheck();
+        setCloudState(e.status === 0 ? "wait" : "err");
+      }
+    }
+    function dataBlob(u) { const b = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: "image/jpeg" }); }
+    async function pullTree(force) {
+      const t = await rpc("get_tree"), next = cleanPeople(t.people) || {};
+      // إن عدّل الأدمن شيئاً أثناء التحميل فالأولوية لتعديله، ويُرفع في الجولة التالية
+      if (!force && !cloudMember && Object.keys(people).some(id => sent.p[id] !== mark(people[id]))) { cloudSoon(); return; }
+      if (!cloudMember && Object.keys(people).length && !isDemo()) recordAudit("تحديث من الخادم", `${Object.keys(next).length} فرد`, structuredClone(people));
+      people = next; newsList = (Array.isArray(t.news) ? t.news : []).map(String);
+      breakCycles(); syncFamilyLinks();
+      if (!people[focusId]) focusId = people[meId()] ? meId() : Object.keys(people)[0] || null;
+      if (rootId && !people[rootId]) rootId = null;
+      sent.p = {}; Object.keys(people).forEach(id => sent.p[id] = mark(people[id])); sent.news = JSON.stringify(newsList); sent.rev = t.rev;
+      if (!cloudMember) { saveSent(); saveAll(); }
+      if (!document.body.classList.contains("locked")) renderAll();
+      pullPhotos();
+    }
+    async function pullPhotos() {
+      const want = [...new Set(Object.values(people).flatMap(p => [p.photo, ...(p.stories || []).map(x => x.photo)]))].filter(x => x && !photoCache[x]);
+      let got = 0;
+      const one = async () => {
+        while (want.length && cs) {
+          const id = want.shift();
+          try {
+            const b = await (await cloudFetch(`/storage/v1/object/authenticated/photos/${id}`, { method: "GET", raw: true })).blob();
+            const u = await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); });
+            if (PH_RE.test(u)) { if (cloudMember) photoCache[id] = u; else { storePhoto(id, u); sent.photos[id] = 1; } got++; }
+          } catch {}
+        }
+      };
+      await Promise.all([one(), one(), one(), one()]);
+      if (got) { if (!cloudMember) saveSent(); if (!document.body.classList.contains("locked")) renderAll(); }
+    }
+
+    // بعد الدخول: نسأل الخادم من أنا، ثم نفتح ما يحق لي
+    async function cloudStart(fresh) {
+      const m = await rpc("my_status");
+      if (m.status !== "active") {
+        const msg = m.status === "pending" ? "طلبك بانتظار موافقة الأدمن." : m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "لا يوجد حساب عضو بهذه البيانات.";
+        cloudKick(msg); throw new CloudError(403, msg);
+      }
+      Object.assign(cs, { role: m.role, person: m.person_id, name: m.name }); saveCs();
+      cloudMember = m.role !== "admin"; cloudReady = false;
+      session = { id: cloudMember ? "member" : "admin", role: cloudMember ? "viewer" : "admin" };
+      document.body.classList.toggle("member", cloudMember);
+      if (cloudMember) { people = {}; newsList = []; sent = { p: {}, photos: {}, news: "", rev: -1 }; await pullTree(true); }
+      else {
+        people = cleanPeople(loadJson(STORE_KEY)) || {};
+        sent = { p: {}, photos: {}, news: "", rev: -1, ...(loadJson(CSENT_KEY) || {}) };
+        if (sent.rev < 0) { // أول ربط لهذا الهاتف
+          const t = await rpc("get_tree"), n = Object.keys(t.people).length, mine = Object.keys(people).length;
+          if (n) { if (!isDemo()) toast("فُتحت شجرة الخادم. نسختك السابقة محفوظة في سجل التعديلات"); await pullTree(true); }
+          else if (isDemo()) { people = {}; newsList = ["أهلاً بكم في شجرة العائلة"]; sent.rev = Number(t.rev); }
+          else if (!confirm(`في هذا الهاتف ${mine} فرداً. هل ترفعهم الآن إلى الخادم ليراهم الأعضاء الذين توافق عليهم؟`)) { showCloudApp(fresh); setCloudState("paused"); return; }
+          else sent.rev = Number(t.rev);
+        }
+      }
+      cloudReady = true; showCloudApp(fresh);
+      if (!cloudMember) { saveAll(); cloudLoadAdmin(); }
+      await cloudSync();
+    }
+    function showCloudApp(fresh) {
+      document.body.classList.remove("locked");
+      const me = cs.person && people[cs.person] ? cs.person : null;
+      rootId = null; highlightId = null; collapsed.clear();
+      if (me) { focusId = me; updatePickerBtn("relA", me, "— اختر الشخص —"); } else if (!people[focusId]) focusId = Object.keys(people)[0] || null;
+      setRole(session.role); switchTab("main");
+      if (fresh) toast(cloudMember ? `أهلاً ${cs.name}` : "أهلاً بك");
+      setTimeout(maybeToday, 900);
+    }
+    async function cloudRecheck() { try { const m = await rpc("my_status"); if (m.status !== "active") cloudKick(m.status === "blocked" ? "هذا الحساب موقوف. تواصل مع الأدمن." : "انتهت الجلسة. ادخل من جديد."); } catch {} }
+    function cloudKick(msg) {
+      const was = cloudMember; clearTimeout(cloudTimer);
+      cs = null; saveCs(); cloudReady = false; session = null; currentRole = "viewer";
+      if (was) { people = {}; newsList = []; Object.keys(photoCache).forEach(k => delete photoCache[k]); }
+      cloudMember = false; document.body.classList.remove("member");
+      wipeScreens(); showGate("login");
+      const e = document.getElementById("gErr"); if (e && msg) e.textContent = msg;
+    }
+    async function cloudLogout() {
+      if (!cloudMember && cloudReady) { await cloudSync(); if (cloudState !== "ok" && !confirm("بعض التعديلات لم تُرفع بعد. ستبقى في هذا الهاتف وتُرفع عند دخولك القادم. متابعة الخروج؟")) return; }
+      try { await cloudFetch("/auth/v1/logout?scope=local"); } catch {}
+      cloudKick("");
+    }
+
+    // شاشات الدخول والتسجيل
+    async function cloudSubmit(e) {
+      e.preventDefault();
+      const v = id => document.getElementById(id).value, err = m => { document.getElementById("gErr").textContent = m; document.getElementById("gate").scrollTop = 0; };
+      const btn = e.target.querySelector("button.btn"), label = btn.textContent; err(""); btn.disabled = true; btn.textContent = "لحظة...";
+      try {
+        if (gateMode === "login") {
+          takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email: loginEmail(v("gPhone")), password: v("gPass") }, token: false }).catch(x => { throw x.status === 400 ? new CloudError(400, "بيانات الدخول غير صحيحة.") : x; }));
+          await cloudStart(true); return;
+        }
+        if (v("gPass") !== v("gPass2")) return err("كلمتا المرور غير متطابقتين.");
+        if (gateMode === "setup") {
+          await account({ action: "setup", code: v("gCode"), email: v("gEmail"), password: v("gPass") });
+          takeToken(await cloudFetch("/auth/v1/token?grant_type=password", { body: { email: v("gEmail").trim().toLowerCase(), password: v("gPass") }, token: false }));
+          await cloudStart(true); return;
+        }
+        await account({ action: "register", code: v("gCode"), name: v("gName"), father: v("gFather"), grand: v("gGrand"), kind: v("gKind"), third: v("gThird"), phone: latinDigits(v("gPhone")), password: v("gPass") });
+        renderGate("sent");
+      } catch (x) { err(x instanceof CloudError ? x.message : "حدث خطأ غير متوقع. حاول مجدداً."); }
+      finally { btn.disabled = false; btn.textContent = label; }
+    }
+
+    // لوحة الأدمن للحسابات
+    async function cloudLoadAdmin() { try { cloudAdmin = await rpc("list_admin"); updatePendingDot(); if (activeTab === "admin") renderAdmin(); } catch {} }
+    async function cloudDo(fn, msg) { try { const r = await fn(); await cloudLoadAdmin(); if (msg) toast(msg); return r; } catch (e) { toast(e.message || "تعذر التنفيذ"); } }
+    async function cloudInvite() {
+      const label = document.getElementById("invLabel").value.trim(); if (!label) return toast("اكتب لمن هذه الدعوة");
+      const code = await cloudDo(() => rpc("create_invite", { label })); if (!code) return;
+      lockSheet("رمز الدعوة", `<p class="hint">لـ ${esc(label)}. يعمل مرة واحدة خلال 7 أيام، ولن يظهر هنا مرة أخرى.</p><p class="code" id="newCode" style="text-align:center;font-size:24px;user-select:all;margin:14px 0;">${esc(code)}</p><button class="btn btn-block" onclick="cloudShareInvite('${esc(code)}')">إرسال الدعوة</button>`);
+    }
+    function cloudShareInvite(code) {
+      const txt = `دعوة للانضمام إلى شجرة العائلة «جذور»\n1) افتح: ${location.origin + location.pathname}\n2) اختر «تسجيل جديد» واكتب الرمز: ${code}\nالرمز لك وحدك، ويعمل مرة واحدة خلال 7 أيام.`;
+      if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast("تم نسخ الدعوة"), () => prompt("انسخ:", txt)); else prompt("انسخ:", txt);
+    }
+    function cloudRemove(id, pending) { const m = cloudAdmin.members.find(x => x.user_id === id); if (m && confirm(pending ? `رفض طلب «${m.name}»؟ سيحتاج إلى دعوة جديدة.` : `حذف حساب «${m.name}»؟ لن يُحذف من الشجرة.`)) cloudDo(() => account({ action: "delete_member", member: id }, true), "تم"); }
+    async function cloudReset(id) {
+      const m = cloudAdmin.members.find(x => x.user_id === id); if (!m || !confirm(`إنشاء كلمة مرور جديدة لـ «${m.name}»؟ لن تعمل القديمة.`)) return;
+      const r = await cloudDo(() => account({ action: "reset_password", member: id }, true));
+      if (r) lockSheet("كلمة مرور مؤقتة", `<p class="hint">أرسلها إلى ${esc(m.name)} وحده، واطلب منه تغييرها من زر «عضو» أعلى الشاشة.</p><p class="code" style="text-align:center;font-size:21px;letter-spacing:1px;user-select:all;margin:14px 0;">${esc(r.password)}</p>`);
+    }
+    function cloudAccountSheet() {
+      lockSheet(cloudMember ? esc(cs.name) : "حساب الأدمن", `<form onsubmit="cloudNewPass(event)"><div class="field"><label for="npA">كلمة مرور جديدة (8 أحرف على الأقل)</label><input id="npA" type="password" minlength="8" required autocomplete="new-password" /></div><div class="field"><label for="npB">أعد كتابتها</label><input id="npB" type="password" required autocomplete="new-password" /></div><button class="btn btn-block">تغيير كلمة المرور</button></form><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal');cloudLogout()">تسجيل الخروج</button>`);
+    }
+    async function cloudNewPass(e) {
+      e.preventDefault(); const a = document.getElementById("npA").value; if (a !== document.getElementById("npB").value) return toast("كلمتا المرور غير متطابقتين");
+      try { await cloudFetch("/auth/v1/user", { method: "PUT", body: { password: a } }); closeModal("lockModal"); toast("تم تغيير كلمة المرور"); } catch (x) { toast(x.status === 422 ? "اختر كلمة مرور مختلفة وأقوى" : x.message); }
+    }
+    function cloudCardsHtml() {
+      const day = t => new Date(t).toLocaleDateString("ar-EG", { day: "numeric", month: "long" }), M = cloudAdmin.members.filter(m => m.role !== "admin"), pend = M.filter(m => m.status === "pending"), rest = M.filter(m => m.status !== "pending");
+      const ok = r => r === "ok" ? `<b class="ok">✓ مطابق</b>` : `<b class="unk">؟ غير مسجل في الشجرة</b>`, b = (t, js, c = "btn-soft") => `<button class="btn ${c}" style="padding:5px 10px;" onclick="${js}">${t}</button>`;
+      return `<div class="card"><h2>☁️ الشجرة المشتركة</h2><p>${cloudReady ? "كل ما تضيفه يُحفظ على الخادم ويراه الأعضاء الذين وافقت عليهم. لا يرون الهواتف ولا مصادر المعلومات ولا ميلاد من هم دون 18." : "بيانات هذا الهاتف لم تُرفع بعد."}</p>
+          ${cloudReady ? "" : `<button class="btn btn-block" style="margin-bottom:8px;" onclick="cloudStart(false)">رفع الشجرة الآن</button>`}
+          <div class="row2">${b("تحديث الآن", "cloudSync();cloudLoadAdmin()")}${b("حسابي وكلمة المرور", "cloudAccountSheet()")}</div>
+          <p style="margin:10px 0 0;">الصندوق وطلبات المساعدة والاقتراحات ما زالت في هاتفك وحدك، ولا تظهر للأعضاء.</p></div>
+        ${pend.length ? `<div class="card"><h2>🙋 طلبات تسجيل (${pend.length})</h2>${pend.map(m => { const a = m.answers || {}; return `<div class="req-card"><h3>${esc(people[m.person_id] ? getLineageString(m.person_id) : m.name)}</h3><p style="margin-bottom:4px;">📞 <bdi dir="ltr">${esc(m.phone)}</bdi> • دعوة: ${esc(m.invite_label)}</p>
+          <div class="ans"><span>الأب: ${esc(a.father)}</span>${ok("ok")}</div><div class="ans"><span>الجد: ${esc(a.grand)}</span>${ok(a.grandOk)}</div><div class="ans"><span>${a.kind === "brother" ? "الأخ" : a.kind === "gmom" ? "الجدة" : "الأخت"}: ${esc(a.third)}</span>${ok(a.thirdOk)}</div>
+          ${a.many ? `<p style="margin:4px 0;">تنبيه: أكثر من شخص يطابق هذه الإجابات. تأكد من هويته.</p>` : ""}<div class="row2" style="margin-top:8px;">${b("✓ موافقة", `cloudDo(()=>rpc('set_member',{member:'${m.user_id}',new_role:'viewer',new_status:'active'}),'تم فتح الحساب')`, "btn-success")}${b("✕ رفض", `cloudRemove('${m.user_id}',true)`, "btn-danger")}</div></div>`; }).join("")}</div>` : ""}
+        <div class="card"><h2>✉️ رموز الدعوة (${cloudAdmin.invites.length})</h2><div class="field" style="display:flex;gap:8px;"><input id="invLabel" maxlength="100" placeholder="لمن الدعوة؟" aria-label="لمن الدعوة؟" /><button class="btn" style="white-space:nowrap;" onclick="cloudInvite()">إنشاء رمز</button></div>
+          ${cloudAdmin.invites.map(x => `<div class="list-row" style="cursor:default;"><div class="lr-info"><strong>${esc(x.label)}</strong><span>حتى ${day(x.expires_at)}</span></div>${b("إلغاء", `cloudDo(()=>rpc('cancel_invite',{invite:'${x.id}'}),'أُلغيت الدعوة')`, "btn-danger")}</div>`).join("")}</div>
+        <div class="card"><h2>👥 الأعضاء (${rest.length})</h2>${rest.map(m => `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div class="lr-info"><strong>${esc(m.name)}</strong><span>${m.status === "blocked" ? "موقوف" : m.last_seen ? `آخر دخول ${day(m.last_seen)}` : "لم يدخل بعد"}</span></div>
+          ${b(m.status === "blocked" ? "تفعيل" : "إيقاف", `cloudDo(()=>rpc('set_member',{member:'${m.user_id}',new_role:'viewer',new_status:'${m.status === "blocked" ? "active" : "blocked"}'}),'تم')`)}${b("كلمة مرور", `cloudReset('${m.user_id}')`)}${b("حذف", `cloudRemove('${m.user_id}')`, "btn-danger")}</div>`).join("") || `<p style="margin:0;">لا أعضاء بعد. أنشئ رمز دعوة وأرسله.</p>`}</div>`;
+    }
+    if (cloudOn) {
+      const tick = () => { if (!document.hidden && cs && cloudReady) { cloudSync(); if (!cloudMember) cloudLoadAdmin(); } };
+      setInterval(tick, 60000); document.addEventListener("visibilitychange", tick); window.addEventListener("online", tick);
+    }
 
     /* ===== الدخول والتسجيل =====
        نسخة تجريبية محلية: كل شيء محفوظ على هذا الجهاز، والحماية الفعلية تحتاج إلى خادم. */
@@ -1329,6 +1568,7 @@
       renderGate();
     }
     function renderGate(done = "") {
+      if (cloudOn && !["login", "reg", "setup"].includes(gateMode)) gateMode = "login";
       const field = (id, label, extra = "") => `<div class="field"><label for="${id}">${label}</label><input id="${id}" required ${extra} /></div>`;
       const ltr = 'dir="ltr" style="text-align:right;" autocapitalize="none"';
       const admin = `${auth.adminId ? field("gId", "الإيميل أو رقم الهاتف", `autocomplete="username" ${ltr}`) : ""}${field("gPass", "كلمة المرور", 'type="password" autocomplete="current-password"')}<button class="btn btn-block">دخول</button>
@@ -1350,15 +1590,17 @@
         <button class="btn btn-block">إرسال طلب التسجيل</button>
         <p class="hint" style="margin-top:10px;">لا يُفتح الحساب إلا بعد موافقة الأدمن.</p>`;
       const adminSide = ["admin", "forgot"].includes(gateMode);
-      const tabs = adminSide ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
+      const setup = `<p class="hint" style="margin-bottom:12px;">لصاحب التطبيق فقط، مرة واحدة.</p>${field("gCode", "رمز التفعيل", `autocomplete="off" ${ltr}`)}${field("gEmail", "إيميلك", `type="email" autocomplete="username" ${ltr}`)}
+        ${field("gPass", "كلمة مرور جديدة (8 أحرف على الأقل)", 'type="password" minlength="8" autocomplete="new-password"')}${field("gPass2", "أعد كتابتها", 'type="password" autocomplete="new-password"')}<button class="btn btn-block">إنشاء حساب الأدمن</button>`;
+      const tabs = adminSide || gateMode === "setup" ? "" : `<div class="seg"><button type="button" class="${gateMode === "login" ? "active" : ""}" onclick="gateMode='login';renderGate()">دخول</button><button type="button" class="${gateMode === "reg" ? "active" : ""}" onclick="gateMode='reg';renderGate()">تسجيل جديد</button></div>`;
       document.getElementById("gateBody").innerHTML = `
         <div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${gateMode === "admin" ? "دخول الأدمن" : gateMode === "forgot" ? "استعادة حساب الأدمن" : "خاص بأفراد العائلة"}</p></div>
         <div class="gate-card">
           ${done ? `<div class="gate-ok"><div>📨</div><h2>وصل طلبك إلى الأدمن</h2><p class="hint">بعد الموافقة ادخل برقم هاتفك وكلمة مرورك.</p></div>` : `${tabs}
-          <form onsubmit="gateSubmit(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "forgot" ? forgot : gateMode === "login" ? login : reg}</form>`}
+          <form onsubmit="${cloudOn ? "cloudSubmit" : "gateSubmit"}(event)" autocomplete="on"><div class="gate-err" id="gErr" role="alert"></div>${gateMode === "admin" ? admin : gateMode === "forgot" ? forgot : gateMode === "setup" ? setup : gateMode === "login" ? login : reg}</form>`}
           ${gatePreview ? `<button class="gate-link" onclick="closePreview()">إنهاء التجربة والعودة إلى الإدارة</button>`
-            : done || adminSide ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
-            : `<button class="gate-link" onclick="gateMode='admin';renderGate()">دخول الأدمن</button>`}
+            : done || adminSide || gateMode === "setup" ? `<button class="gate-link" onclick="gateMode='login';renderGate()">العودة إلى الدخول</button>`
+            : cloudOn ? `<button class="gate-link" onclick="gateMode='setup';renderGate()">تفعيل حساب الأدمن أول مرة</button>` : `<button class="gate-link" onclick="gateMode='admin';renderGate()">دخول الأدمن</button>`}
         </div>`;
       document.getElementById("gate").scrollTop = 0;
     }
@@ -1433,7 +1675,7 @@
     let lastTouch = Date.now();
     ["pointerdown", "keydown"].forEach(k => document.addEventListener(k, () => { if (!idleLock()) lastTouch = Date.now(); }, true));
     function idleLock() {
-      if (!auth.enabled || !session || document.body.classList.contains("locked") || Date.now() - lastTouch < IDLE_MIN * 60000) return false;
+      if (cloudOn || !auth.enabled || !session || document.body.classList.contains("locked") || Date.now() - lastTouch < IDLE_MIN * 60000) return false;
       logout(); toast("أُقفل التطبيق لحماية بياناتك"); return true;
     }
     document.addEventListener("visibilitychange", () => { if (!document.hidden) idleLock(); });
@@ -1442,8 +1684,8 @@
       const web = location.protocol === "https:", fresh = bk.last && Date.now() - bk.last < 14 * DAY;
       const row = (ok, t, d) => `<div class="sec-row ${ok ? "ok" : ""}"><span>${ok ? "✓" : "!"}</span><div><b>${t}</b>${d}</div></div>`;
       return `<div class="card"><h2>🛡️ فحص الأمان</h2>
-        ${row(true, "لا اتصال بالخارج", "المتصفح يمنع التطبيق من إرسال بياناتك إلى أي موقع.")}
-        ${row(auth.enabled, "شاشة الدخول", auth.enabled ? `مفعّلة، وتُقفل بعد ${IDLE_MIN} دقائق دون استخدام.` : "معطلة. فعّلها من بطاقة الدخول والتسجيل.")}
+        ${cloudOn ? row(true, "اتصال بخادمك وحده", "المتصفح يمنع التطبيق من الاتصال بأي موقع آخر.") : row(true, "لا اتصال بالخارج", "المتصفح يمنع التطبيق من إرسال بياناتك إلى أي موقع.")}
+        ${cloudOn ? row(true, "الدخول بحساب", "لا تظهر الشجرة لأحد قبل الدخول وموافقتك.") : row(auth.enabled, "شاشة الدخول", auth.enabled ? `مفعّلة، وتُقفل بعد ${IDLE_MIN} دقائق دون استخدام.` : "معطلة. فعّلها من بطاقة الدخول والتسجيل.")}
         ${row(fresh, "نسخة احتياطية حديثة", fresh ? "محفوظة خلال آخر 14 يوماً." : "احفظ نسخة مقفلة اليوم.")}
         ${row(web, "طريقة الفتح", web ? "رابط ويب مشفر." : "ملف محلي، وقد يفقد المتصفح بياناته. رابط الويب أكثر ثباتاً.")}
         <p style="margin:10px 0 0;">فعّل أيضاً قفل الشاشة على هاتفك، فالبيانات داخل الهاتف نفسه غير مشفرة من التطبيق.</p></div>`;
@@ -1453,16 +1695,20 @@
       document.body.classList.remove("locked");
       renderAll(); switchTab("admin");
     }
-    function logout() {
-      // كانت تجربة والشاشة معطلة: نعود إلى وضع الأدمن
-      if (!auth.enabled) { session = null; closeModal("roleModal"); setRole("admin"); switchTab("admin"); return; }
-      session = null; currentRole = "viewer"; recoveryCode = "";
-      try { localStorage.removeItem(SESSION_KEY); } catch {}
+    function wipeScreens() {
       // إفراغ الشاشات حتى لا يبقى أي اسم خلف شاشة الدخول
       ["viewport", "familyContainer", "peopleContainer", "adminContainer", "explainTrack", "detailBody", "searchDrop", "relOut", "pickerList", "fundBody", "bulkBody", "book", "todayBody", "storyBody", "lockBody"].forEach(id => document.getElementById(id).innerHTML = "");
       delete document.getElementById("explainTrack").dataset.sig;
       document.getElementById("searchInput").value = "";
       updatePickerBtn("relA", "", "— اختر الشخص —"); updatePickerBtn("relB", "", "— اختر الشخص —");
+    }
+    function logout() {
+      if (cloudOn) { cloudLogout(); return; }
+      // كانت تجربة والشاشة معطلة: نعود إلى وضع الأدمن
+      if (!auth.enabled) { session = null; closeModal("roleModal"); setRole("admin"); switchTab("admin"); return; }
+      session = null; currentRole = "viewer"; recoveryCode = "";
+      try { localStorage.removeItem(SESSION_KEY); } catch {}
+      wipeScreens();
       showGate("login");
     }
     function canBe(r) { return !session || session.role === "admin" || session.role === r; }
@@ -1611,6 +1857,7 @@
       };
     }
     function saveFund() {
+      if (!canWrite()) return false;
       mirrorSoon();
       try { localStorage.setItem(FUND_KEY, JSON.stringify(fund)); return true; }
       catch { document.getElementById("saveWarn").classList.add("show"); return false; }
@@ -1860,6 +2107,7 @@
     function careAdd(id) { if (currentRole !== "admin" || !people[id]) return; fund.care[id] = { ...(fund.care[id] || {}), add: true, off: false }; saveFund(); renderAdmin(); toast("تمت الإضافة"); }
     function renderTodayIfOpen() { const m = document.getElementById("todayModal"); if (m.classList.contains("open")) { const sh = m.querySelector(".sheet"), t = sh.scrollTop; renderToday(); sh.scrollTop = t; } }
     function todaySupport() {
+      if (cloudMember) return "";
       const x = myPledge(), late = careList().filter(c => !c.last || Date.now() - c.last >= CARE_DAYS * DAY).slice(0, 2);
       return `${late.length ? `<div class="td"><h3>من يطمئن عليهم اليوم؟</h3>مكالمة قصيرة تفرحهم.${late.map(c => careRow(c)).join("")}</div>` : ""}
         ${pledgeDue(x) ? `<div class="td"><h3>مساهمتك الشهرية</h3>حان موعد مساهمة ${money(x.amount)} لـ${PURPOSE[x.purpose]}.<div class="row2" style="margin-top:8px;"><button class="btn" onclick="closeModal('todayModal');openFund('give','pledge:${x.id}')">أرسلت المبلغ</button><button class="btn btn-soft" onclick="skipPledge()">ليس هذا الشهر</button></div></div>` : ""}`;
@@ -2115,6 +2363,7 @@
 
     /* ===== الأدوار والصلاحيات ===== */
     function openRoleModal() {
+      if (cloudOn && cloudMember) return cloudAccountSheet();
       if (session && session.role !== "admin") { if (confirm("تسجيل الخروج من حسابك؟")) logout(); return; }
       document.getElementById("logoutBtn").style.display = session ? "" : "none";
       document.getElementById("roleModal").classList.add("open"); }
@@ -2131,7 +2380,7 @@
 
     function updatePendingDot() {
       const unreadSugs = suggestionsList.filter(s => !s.reviewed).length;
-      const total = requests.length + unreadSugs + auth.accounts.filter(a => a.status === "pending").length + fundPending().length + aidPending();
+      const total = requests.length + unreadSugs + (cloudOn ? cloudAdmin.members : auth.accounts).filter(a => a.status === "pending").length + fundPending().length + aidPending();
       const d = document.getElementById("pendingDot");
       d.textContent = total;
       d.classList.toggle("show", currentRole === "admin" && total > 0);
@@ -2278,6 +2527,7 @@
     let today = { me: "", auto: true, seen: "", ...(loadJson(TODAY_KEY) || {}) };
     function saveToday() { try { localStorage.setItem(TODAY_KEY, JSON.stringify(today)); } catch {} }
     function meId() {
+      if (cloudOn && cloudMember) return cs && people[cs.person] ? cs.person : null;
       const acc = session && auth.accounts.find(a => a.id === session.id), id = acc ? acc.personId : today.me;
       return people[id] ? id : null;
     }
@@ -2445,7 +2695,7 @@
     function answerQuiz(id) { if (!quiz || quiz.picked !== null) return; quiz.picked = id; document.getElementById("quizBox").innerHTML = quizHtml(); }
     function nextQuiz() { quiz = makeQuiz(Math.random) || quiz; document.getElementById("quizBox").innerHTML = quizHtml(); }
     function renderToday() {
-      const box = document.getElementById("todayBody"), me = meId(), h = new Date().getHours(), acc = session && session.id !== "admin";
+      const box = document.getElementById("todayBody"), me = meId(), h = new Date().getHours(), acc = cloudMember || (session && session.id !== "admin");
       const head = `<div class="sheet-head"><h2 style="font-size:18px;">${h >= 4 && h < 12 ? "صباح الخير" : "مساء الخير"}${me ? ` يا ${esc(people[me].name.split(/\s+/)[0])}` : ""}</h2><button class="close-btn" aria-label="إغلاق" onclick="closeModal('todayModal')">✕</button></div>`;
       if (Object.keys(people).length < 2) { box.innerHTML = `${head}<p class="hint">أضف بعض أفراد العائلة أولاً، وستجد هنا كل يوم ذكرى ومعلومة وسؤالاً.</p>`; return; }
       quiz = makeQuiz(dayRandom("quiz" + (me || "")));
@@ -2773,7 +3023,7 @@
       applyLook();
       renderBackupBar();
       updateFundBtn();
-      document.getElementById("headStats").textContent = `${Object.keys(people).length} فرد في العائلة`;
+      document.getElementById("headStats").innerHTML = headText();
       updatePendingDot();
       renderNews();
       if (activeTab === "main") {
@@ -3637,7 +3887,7 @@
       box.innerHTML = `
         ${statsCardHtml}
         ${securityCardHtml()}
-        ${authCardsHtml()}
+        ${cloudOn ? cloudCardsHtml() : authCardsHtml()}
         ${aidCardHtml()}
         ${fundCardHtml()}
         ${supportCardHtml()}
@@ -4089,7 +4339,7 @@
       const miss = lost();
       const photos = {}, used = JSON.stringify([people, requests]);
       Object.keys(photoCache).forEach(id => { if (used.includes(`"${id}"`)) photos[id] = photoCache[id]; });
-      const data = { app: "juzoor", version: 41, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
+      const data = { app: "juzoor", version: 42, savedAt: new Date().toISOString(), people, requests, members, news: newsList, suggestions: suggestionsList, fund, photos };
       if (pass) data.auth = { accounts: auth.accounts, invites: auth.invites, v: 1 }; // الحسابات تُحفظ في النسخة المقفلة فقط
       const text = pass ? await lockText(JSON.stringify(data), pass) : JSON.stringify(data);
       const a = document.createElement("a");
@@ -4173,6 +4423,7 @@
       else if (saved) toast(`تمت استعادة ${Object.keys(people).length} فرد`);
     }
     function resetDemo() {
+      if (cloudOn) return toast("غير متاح مع الشجرة المشتركة");
       if (!confirm(`سيُستبدل ${Object.keys(people).length} فرد بالبيانات التجريبية، وتُحذف الطلبات المعلقة. متابعة؟`)) return;
       recordAudit("استبدال", "البيانات التجريبية", structuredClone(people));
       people = structuredClone(demoPeople); requests = []; focusId = "I7"; rootId = null; collapsed.clear();
@@ -4184,6 +4435,18 @@
     if (!people[focusId]) focusId = Object.keys(people)[0] || null;
     saveAll();
     (function boot() {
+      if (cloudOn) {
+        currentRole = "viewer"; showGate("login");
+        if (!cs) return;
+        document.getElementById("gateBody").innerHTML = `<div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>جارٍ فتح الشجرة...</p></div>`;
+        cloudStart(false).catch(e => {
+          if (!cs) return; // انتهت الجلسة وظهرت شاشة الدخول
+          if (cs.role === "admin") { // دون إنترنت يعمل الأدمن على نسخة هاتفه، وتُرفع لاحقاً
+            session = { id: "admin", role: "admin" }; people = cleanPeople(loadJson(STORE_KEY)) || {}; cloudReady = sent.rev >= 0; showCloudApp(false); setCloudState("wait");
+          } else document.getElementById("gateBody").innerHTML = `<div class="gate-brand"><div class="brand-logo">🌳</div><h1>جذور — شجرة العائلة</h1><p>${esc(e.message)}</p></div><button class="btn btn-gold btn-block" onclick="location.reload()">إعادة المحاولة</button>`;
+        });
+        return;
+      }
       if (auth.enabled) {
         const id = loadJson(SESSION_KEY)?.id, acc = auth.accounts.find(a => a.id === id && a.status === "active");
         if (id === "admin") session = { id, role: "admin" };
