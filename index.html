@@ -1913,7 +1913,7 @@
     function fundFull() { return JSON.stringify({ fund, sug: suggestionsList }); }
     function fundPublic() {
       const open = fund.aids.filter(a => a.status === "open" && !aidExpired(a)), pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
-      return { apub: ck.pub, showApp: fund.showApp ? 1 : 0, showFamily: fund.showFamily ? 1 : 0, print: fund.printOpen ? 1 : 0, note: fund.note, currency: fund.currency, cost: fund.showApp ? fund.cost : 0, perksOff: fund.perksOff, openAll: fund.openAll, moneyOn: fund.moneyOn ? 1 : 0, methods: fund.moneyOn ? fund.methods : [], care: fund.care,
+      return { apub: ck.pub, showApp: fund.showApp ? 1 : 0, showFamily: fund.showFamily ? 1 : 0, print: fund.printOpen ? 1 : 0, newsSpeed: fund.newsSpeed, note: fund.note, currency: fund.currency, cost: fund.showApp ? fund.cost : 0, perksOff: fund.perksOff, openAll: fund.openAll, moneyOn: fund.moneyOn ? 1 : 0, methods: fund.moneyOn ? fund.methods : [], care: fund.care,
         aids: open.map(a => pick(a, ["id", "kind", "cat", "sub", "city", "drug", "expiry", "urgent", "pub", "goal", "status", "date"])),
         outs: fund.tx.filter(t => t.type === "out" && showBal(t.purpose)).slice(0, 20).map(t => pick(t, ["id", "type", "purpose", "amount", "note", "status", "date"])),
         view: { bal: { app: fund.showApp ? balance("app") : 0, family: fund.showFamily ? balance("family") : 0 }, got: Object.fromEntries(open.map(a => [a.id, aidCollected(a.id)])), rep: anyMoney() ? { m: monthKey(), ...monthReport() } : null, qa: fund.qa.filter(x => x.a && x.pub).slice(0, 40).map(x => pick(x, ["id", "q", "a"])), vols: fund.volunteers.length, done: fund.aids.filter(a => a.status === "done" && a.kind === "need").length, gold: accs().map(a => a.personId).filter(p => p && hasGold(p)) } };
@@ -3124,7 +3124,7 @@
       f = f && typeof f === "object" ? f : {};
       const arr = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object" && okId(x.id)) : [];
       return {
-        perksOff: Boolean(f.perksOff), printOpen: Boolean(f.printOpen), showApp: Boolean(f.showApp), showFamily: Boolean(f.showFamily), legalOk: Number(f.legalOk) || Number(f.moneyOn) || 0, grants: (Array.isArray(f.grants) ? f.grants : []).filter(okId), grants1: (Array.isArray(f.grants1) ? f.grants1 : []).filter(okId), openAll: [1, 2].includes(Number(f.openAll)) ? Number(f.openAll) : 0, moneyOn: Number(f.moneyOn) || 0, pts: (Array.isArray(f.pts) ? f.pts : []).filter(x => x && typeof x === "object" && typeof x.id === "string" && Object.hasOwn(PTS, x.k) && Number(x.date) > Date.now() - 400 * 864e5).map(x => ({ id: x.id.replace(/[^\w-]/g, "").slice(0, 200), by: String(x.by || ""), k: x.k, date: Number(x.date) })), goldUntil: Object.fromEntries(Object.entries(f.goldUntil && typeof f.goldUntil === "object" && !Array.isArray(f.goldUntil) ? f.goldUntil : {}).filter(([k, x]) => Number(x) > 0).map(([k, x]) => [k, Number(x)])), terms: Object.fromEntries(Object.entries(f.terms && typeof f.terms === "object" && !Array.isArray(f.terms) ? f.terms : {}).filter(([k, x]) => x && typeof x === "object" && Number(x.v)).map(([k, x]) => [k, { v: Number(x.v), at: Number(x.at) || 0 }])), frames: (Array.isArray(f.frames) ? f.frames : []).filter(okId),
+        perksOff: Boolean(f.perksOff), printOpen: Boolean(f.printOpen), newsSpeed: Math.min(5, Math.max(1, Math.round(Number(f.newsSpeed)) || 2)), showApp: Boolean(f.showApp), showFamily: Boolean(f.showFamily), legalOk: Number(f.legalOk) || Number(f.moneyOn) || 0, grants: (Array.isArray(f.grants) ? f.grants : []).filter(okId), grants1: (Array.isArray(f.grants1) ? f.grants1 : []).filter(okId), openAll: [1, 2].includes(Number(f.openAll)) ? Number(f.openAll) : 0, moneyOn: Number(f.moneyOn) || 0, pts: (Array.isArray(f.pts) ? f.pts : []).filter(x => x && typeof x === "object" && typeof x.id === "string" && Object.hasOwn(PTS, x.k) && Number(x.date) > Date.now() - 400 * 864e5).map(x => ({ id: x.id.replace(/[^\w-]/g, "").slice(0, 200), by: String(x.by || ""), k: x.k, date: Number(x.date) })), goldUntil: Object.fromEntries(Object.entries(f.goldUntil && typeof f.goldUntil === "object" && !Array.isArray(f.goldUntil) ? f.goldUntil : {}).filter(([k, x]) => Number(x) > 0).map(([k, x]) => [k, Number(x)])), terms: Object.fromEntries(Object.entries(f.terms && typeof f.terms === "object" && !Array.isArray(f.terms) ? f.terms : {}).filter(([k, x]) => x && typeof x === "object" && Number(x.v)).map(([k, x]) => [k, { v: Number(x.v), at: Number(x.at) || 0 }])), frames: (Array.isArray(f.frames) ? f.frames : []).filter(okId),
         qa: arr(f.qa).filter(x => x.q).slice(0, 80).map(x => ({ id: x.id, q: str(x.q), a: String(x.a || "").slice(0, 800), by: str(x.by), pub: Boolean(x.pub), date: Number(x.date) || Date.now() })),
         cost: Number(f.cost) > 0 ? Number(f.cost) : 0,
         pledges: arr(f.pledges).filter(x => Number(x.amount) > 0).map(x => ({ id: x.id, by: str(x.by), name: str(x.name), amount: Number(x.amount), purpose: x.purpose === "family" ? "family" : "app", day: Math.min(28, Math.max(1, Math.round(Number(x.day)) || 1)), done: Object.fromEntries(Object.entries(x.done && typeof x.done === "object" ? x.done : {}).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && (v === "paid" || v === "skip")).sort().slice(-24)) })),
@@ -3959,14 +3959,16 @@
         track.dataset.sig = ""; track.innerHTML = `<span><span class="news-item-dot">●</span>لا توجد أخبار حالياً</span>`;
         return;
       }
-      const html = newsList.map(n => `<span><span class="news-item-dot">●</span>${esc(n)}</span>`).join(""), sig = html + document.documentElement.lang;
+      const html = newsList.map(n => `<span><span class="news-item-dot">●</span>${esc(n)}</span>`).join(""), spd = fund.newsSpeed || 2, sig = html + document.documentElement.lang + spd;
       if (track.dataset.sig === sig) return; // لا نعيد الشريط إلى أوله إن لم يتغير خبر، فيصل القارئ إلى آخره
       track.dataset.sig = sig; track.innerHTML = html;
       // إعادة تشغيل الحركة بسلاسة عند تحديث الأخبار
       track.style.animation = "none";
       void track.offsetWidth;
-      track.style.animation = ""; if (track.offsetWidth) track.style.animationDuration = `${Math.max(16, Math.round(track.offsetWidth / 55))}s`; // سرعة قراءة ثابتة مهما كثرت الأخبار
+      track.style.animation = ""; if (track.offsetWidth) track.style.animationDuration = `${Math.max(12, Math.round(track.offsetWidth / NEWS_PX[spd - 1]))}s`; // سرعة قراءة ثابتة مهما كثرت الأخبار
     }
+    const NEWS_PX = [13, 21, 32, 46, 64], NEWS_T = ["بطيء جداً", "بطيء", "متوسط", "سريع", "سريع جداً"]; // نقطة في الثانية
+    function newsPace(d) { const v = Math.min(5, Math.max(1, (fund.newsSpeed || 2) + d)); if (currentRole !== "admin" || v === fund.newsSpeed) return; fund.newsSpeed = v; saveFund(); renderNews(); renderAdmin(); if (cloudOn) cloudSoon(); toast(`سرعة الشريط: ${NEWS_T[v - 1]}`); }
     function newsSaved(msg) { saveAll(); renderNews(); renderAdmin(); toast(msg); }
     function moveNews(i, to) { if (currentRole !== "admin" || !(i in newsList) || to < 0 || to >= newsList.length) return; const [x] = newsList.splice(i, 1); newsList.splice(to, 0, x); newsSaved(to === 0 ? "يظهر الآن أولاً في الشريط" : `ترتيبه الآن ${to + 1}`); }
     let newsWas = null;
@@ -5478,7 +5480,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 86;
+    const APP_V = 87;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
@@ -5599,6 +5601,7 @@
             <input type="text" id="newsInput" placeholder="اكتب خبراً جديداً..." style="flex:1;padding:9px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-2);font-size:13px;outline:none;" />
             <button class="btn" onclick="addNewsItem()">نشر</button>
           </div>
+          <div id="newsPace" style="display:flex;align-items:center;gap:10px;padding:10px 0 14px;border-bottom:1px solid var(--border);margin-bottom:12px;"><b style="flex:1;font-size:14px;">سرعة الشريط: ${NEWS_T[(fund.newsSpeed || 2) - 1]}</b><button class="btn btn-soft" aria-label="أبطأ" ${fund.newsSpeed > 1 ? "" : "disabled"} onclick="newsPace(-1)">🐢 أبطأ</button><button class="btn btn-soft" aria-label="أسرع" ${fund.newsSpeed < 5 ? "" : "disabled"} onclick="newsPace(1)">أسرع 🐇</button></div>
           ${newsList.length > 1 ? `<p class="hint" style="margin:0 0 8px;">الأول في القائمة يظهر أولاً في الشريط. غيّر الترتيب بالأسهم.</p>` : ""}${newsList.map((n, i) => `
             <div class="list-row" style="cursor:default;padding:10px;flex-wrap:wrap;">
               <div class="lr-info" style="flex:1 0 100%;"><strong style="font-size:13.5px;overflow-wrap:anywhere;"><span class="tag gold">${i + 1}</span> ${esc(n)}</strong></div>
