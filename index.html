@@ -1677,7 +1677,7 @@
     const BIO_KEY = "juzoor_bio_v82", BIO_AWAY = 3 * 60000; let bioLeft = 0, bioBusy = false, bioCan = false;
     const bioOn = () => { const b = loadJson(BIO_KEY); return cloudOn && cs && b && b.id && (!cs.login || b.login === cs.login) ? b : null; };
     async function bioProbe() { try { bioCan = Boolean(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch { bioCan = false; } }
-    const bioBtn = () => !cloudOn || !cs || (!bioCan && !bioOn()) ? "" : `<button class="btn btn-soft btn-block" id="btnBio" style="margin-bottom:12px;" onclick="bioToggle()">${bioOn() ? "👆 إيقاف الفتح بالبصمة" : "👆 فتح التطبيق بالبصمة أو الوجه"}</button>`;
+    const bioBtn = () => !cloudOn || !cs || (!bioCan && !bioOn()) ? "" : `<button class="btn btn-soft btn-block" data-bio style="margin-bottom:12px;" onclick="bioToggle()">${bioOn() ? "👆 إيقاف الفتح بالبصمة" : "👆 فتح التطبيق بالبصمة أو الوجه"}</button>`;
     async function bioAsk(id) {
       const ch = rnd(32), r = await navigator.credentials.get({ publicKey: { challenge: ch, timeout: 60000, userVerification: "required", allowCredentials: [{ type: "public-key", id: unb64(id), transports: ["internal"] }] } });
       const c = JSON.parse(new TextDecoder().decode(r.response.clientDataJSON)), a = new Uint8Array(r.response.authenticatorData);
@@ -1691,7 +1691,7 @@
           const r = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: "عائلتنا" }, user: { id: rnd(16), name: "عائلتنا", displayName: "عائلتنا" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" }, timeout: 60000, attestation: "none" } });
           localStorage.setItem(BIO_KEY, JSON.stringify({ id: b64(new Uint8Array(r.rawId)), login: cs.login || "" })); toast("تم. سيُقفل التطبيق عند إغلاقه أو تركه 3 دقائق");
         }
-        closeModal("lockModal");
+        closeModal("lockModal"); closeModal("roleModal"); if (currentRole === "admin") renderAdmin();
       } catch { toast("لم يتم التحقق. حاول مجدداً."); } finally { bioBusy = false; }
     }
     function bioLock() { const b = document.getElementById("bioLock"); if (!bioOn() || b.classList.contains("on")) return; document.activeElement?.blur?.(); b.classList.add("on"); document.body.classList.add("biolocked"); bioOpen(); }
@@ -2897,7 +2897,8 @@
         ${cloudOn ? row(Boolean(ck), "تشفير من طرف إلى طرف", "الأسماء والصور تُقفل في هاتفك. لا يقرأها الخادم ولا من يديره.") : row(auth.enabled, "شاشة الدخول", auth.enabled ? `مفعّلة، وتُقفل بعد ${IDLE_MIN} دقائق دون استخدام.` : "معطلة. فعّلها من بطاقة الدخول والتسجيل.")}
         ${row(fresh, "نسخة احتياطية حديثة", fresh ? "محفوظة خلال آخر 14 يوماً." : "احفظ نسخة مقفلة اليوم.")}
         ${row(web, "طريقة الفتح", web ? "رابط ويب مشفر." : "ملف محلي، وقد يفقد المتصفح بياناته. رابط الويب أكثر ثباتاً.")}
-        <p style="margin:10px 0 0;">فعّل أيضاً قفل الشاشة على هاتفك، فنسخة الشجرة داخل هاتفك أنت غير مقفلة ليعمل التطبيق دون إنترنت.</p></div>`;
+        <p style="margin:10px 0 0;">فعّل أيضاً قفل الشاشة على هاتفك، فنسخة الشجرة داخل هاتفك أنت غير مقفلة ليعمل التطبيق دون إنترنت.</p></div>
+        ${cloudOn && cs ? `<div class="card" id="bioCard"><h2>👆 قفل التطبيق بالبصمة</h2><p>${bioOn() ? "✓ مفعّل على هذا الجهاز. يُقفل التطبيق عند إغلاقه أو تركه 3 دقائق." : bioCan ? "غير مفعّل على هذا الجهاز. ننصحك به، فحسابك يفتح كل شيء." : "هذا الجهاز أو المتصفح لا يتيح البصمة. فعّل أولاً قفل الشاشة والبصمة من إعدادات الهاتف، وافتح التطبيق في Chrome أو Safari، ثم أعد فتحه."}</p>${bioBtn()}</div>` : ""}`;
     }
     function closePreview() {
       gatePreview = false;
@@ -3840,7 +3841,7 @@
     function openRoleModal() {
       if (cloudOn && cloudMember) return cloudAccountSheet();
       if (session && session.role !== "admin") { if (confirm("تسجيل الخروج من حسابك؟")) logout(); return; }
-      document.getElementById("roleView").innerHTML = viewBtns(); document.getElementById("logoutBtn").style.display = session ? "" : "none";
+      document.getElementById("roleView").innerHTML = bioBtn() + viewBtns(); document.getElementById("logoutBtn").style.display = session ? "" : "none";
       document.getElementById("roleModal").classList.add("open"); }
     function setRole(r) {
       if (!canBe(r)) return;
@@ -5421,14 +5422,14 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 82;
+    const APP_V = 83;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
       ["req", "📥", "الطلبات", ["🙋", "🔑", "📱", "🌿", "💬", "📥"]], ["ask", "❓", "الأسئلة والاقتراحات", ["❓", "💡"]], ["mem", "👥", "الأعضاء", ["👥"]],
       ["add", "➕", "إضافة ودعوات", ["➕", "✉️"]], ["news", "📰", "شريط الأخبار", ["📰"]], ["aid", "🤲", "المساعدة والدعم", ["🤲", "🌱"]],
       ["fund", "💚", "الصندوق", ["💚"]], ["tree", "🌳", "الشجرة والنشر", []], ["check", "🧐", "مراجعة وتصحيح", ["🧐", "🔎", "🔍", "🕒"]],
-      ["back", "💾", "النسخ والاستيراد", ["💾"]], ["book", "📖", "الكتاب والإحصائيات", ["📖", "📊"]], ["safe", "🔐", "الأمان", ["🛡️ فحص الأمان"]]];
+      ["back", "💾", "النسخ والاستيراد", ["💾"]], ["book", "📖", "الكتاب والإحصائيات", ["📖", "📊"]], ["safe", "🔐", "الأمان", ["🛡️ فحص الأمان", "👆"]]];
     function admCounts() {
       const c = cloudOn ? cloudAdmin : null;
       return { req: requests.length + (c ? c.members : auth.accounts).filter(a => a.status === "pending").length + (c ? new Set(c.resets.map(x => x.member)).size + (c.support || []).length + (c.edits || []).length + devPend().length : 0), ask: suggestionsList.filter(x => !x.reviewed).length + fund.qa.filter(x => !x.a).length, aid: aidPending(), fund: fundPending().length };
