@@ -3513,7 +3513,7 @@
       { q: "كيف أحذف حسابي؟", a: "اضغط زر حسابك في الأعلى، ثم «طلب حذف حسابي». يحذفه الأدمن.", k: "حذف احذف حسابي الغاء delete remove account löschen sil supprimer" },
       { ad: 1, q: "كيف أدعو قريباً؟", a: "في الإدارة، اكتب اسمه ورقم هاتفه في بطاقة الدعوات، ثم «إنشاء رمز»، وأرسل له الرابط. عندما يصل طلبه، اتصل به وطابق رمز التحقق قبل الموافقة.", k: "ادعو دعوه قريب عضو ارسال رابط" },
       { ad: 1, q: "كيف أضيف عضواً دون أن يسجّل؟", a: "في الإدارة اضغط «إضافة مستخدم»، واختره من الشجرة، واكتب هاتفه أو إيميله وكلمة مرور، ثم أرسل له البيانات. ولتغيير بياناته اضغط «تعديل» أمام اسمه، ولكلمة المرور «كلمة المرور».", k: "اضافه عضو مستخدم مباشره حساب رابط دون تسجيل دخول ريست باسورد كلمه مرور اعاده تعيين" },
-      { ad: 1, q: "كيف أستورد شجرتي من TNG؟", a: "صدّر ملف GEDCOM من TNG، ثم افتح الإدارة ← 🌳 الشجرة ← 💾 النسخ الاحتياطي ← 📥 استيراد من TNG.", k: "tng gedcom استيراد ملف داتا بيانات قديمه" },
+      { ad: 1, q: "كيف أستورد شجرتي من TNG؟", a: "عندك نسخة TNG الاحتياطية (ملف ZIP فيه ملفات bak) أو ملف GEDCOM؟ كلاهما يصلح. افتح الإدارة ← 🌳 الشجرة ← 💾 النسخ الاحتياطي ← 📥 استيراد من TNG.", k: "tng gedcom استيراد ملف داتا بيانات قديمه" },
       { ad: 1, q: "ماذا أفعل إذا نسيت كلمة مروري كأدمن؟", a: "في شاشة الدخول اضغط «نسيت كلمة المرور؟» ثم «أنا الأدمن»، واكتب إيميلك ورمز الاسترداد الذي كتبته على الورقة. دون هذا الرمز لا يمكن فتح الشجرة.", k: "نسيت كلمه مرور ادمن استرداد رمز ورقه" }
     ];
     const T = x => typeof tr === "function" ? tr(x) : x;
@@ -4999,6 +4999,24 @@
       const n = branchOf(p.id).filter(x => people[x].hid).length;
       return `<div class="warn" style="margin-bottom:8px;">🔒 لم يُنشر بعد. لا يراه غيرك.</div><button class="btn btn-block" id="btnPub" style="margin-bottom:8px;" onclick="publishOne('${p.id}')">نشر للعائلة</button>${n > 1 ? `<button class="btn btn-soft btn-block" id="btnPubB" style="margin-bottom:8px;" onclick="publishBranch('${p.id}')">نشره مع فرعه (${n})</button>` : ""}`;
     }
+    function treeIssues() {
+      const L = Object.values(people), y = v => { const n = /هـ/.test(v || "") ? 9999 : extractYear(v || ""); return n === 9999 ? 0 : n; }, now = new Date().getFullYear(), out = {}, put = (k, p, t) => (out[k] ||= []).push([p.id, t]);
+      for (const p of L) {
+        const b = y(p.birth), d = y(p.death), f = people[p.father], m = people[p.mother];
+        [[f, "أبيه"], [m, "أمه"]].forEach(([q, w]) => { const qb = q && y(q.birth); if (b && qb && b - qb < 12) put("age", p, b <= qb ? `مولود ${b}، قبل ${w} ${q.name} (${qb})` : `بينه وبين ${w} ${q.name} ${b - qb} سنة فقط`); });
+        const mb = m && y(m.birth); if (b && mb && b - mb > 55) put("age", p, `كان عمر أمه ${m.name} ${b - mb} سنة عند ولادته`);
+        if (b && d && d < b) put("date", p, `الوفاة ${d} قبل الميلاد ${b}`); else if (b && d && d - b > 115) put("date", p, `عاش ${d - b} سنة`); if (b > now || d > now) put("date", p, "تاريخ في المستقبل");
+        if (b && !isDeceased(p) && now - b > 105) put("dead", p, `عمره ${now - b} سنة، ولا وفاة مسجلة`);
+        if (f && f.gender === "F" || m && m.gender === "M") put("sex", p, "الأب مسجل أنثى أو الأم مسجلة ذكراً");
+        if (/^\(بلا اسم\)|^(living|private|unknown)\b|^[?؟.\-\s]+$/i.test(p.name)) put("name", p, "بلا اسم واضح");
+        if (!f && !m && !(p.children || []).length && !(p.spouses || []).length && L.length > 1) put("alone", p, "ليس له أب أو أم أو زوج أو ابن");
+      }
+      return out;
+    }
+    function checkCardHtml() {
+      const I = treeIssues(), T = { age: "أعمار الآباء والأبناء", date: "تواريخ غير منطقية", sex: "الجنس", name: "أسماء ناقصة", alone: "أشخاص بلا صلة", dead: "قد يكونون متوفين" }, n = Object.values(I).reduce((a, x) => a + x.length, 0);
+      return `<div class="card" id="checkCard"><h2>🧐 مراجعة الشجرة (${n})</h2><p>${n ? "أشياء قد تكون خطأ في الكتابة. اضغط الاسم لتفتحه وتصححه. وبعضها قد يكون صحيحاً." : "✓ لم أجد تواريخ أو صلات غير منطقية."}</p>${Object.keys(T).filter(k => I[k]).map(k => `<details><summary style="cursor:pointer;font-weight:700;font-size:13.5px;min-height:42px;display:flex;align-items:center;">${T[k]} (${I[k].length})</summary>${I[k].slice(0, 50).map(([id, t]) => `<div class="list-row" onclick="focusPerson('${id}')"><div class="lr-info"><strong>${esc(people[id].name)}</strong><span>${esc(t)}</span></div></div>`).join("")}${I[k].length > 50 ? `<p class="hint">صحّح هؤلاء، ثم يظهر الباقون.</p>` : ""}</details>`).join("")}</div>`;
+    }
     function guardCardHtml() {
       const n = hiddenIds().length;
       return `<div class="card" id="guardCard"><h2>🛡️ حماية الشجرة</h2>
@@ -5230,7 +5248,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 73;
+    const APP_V = 74;
     // أقسام صفحة الإدارة: كل بطاقة في قسمها، وما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [["req", "📥", "الطلبات", ["🙋", "🔑", "🌿", "💬", "📥", "❓", "💡"]], ["mem", "👥", "الأعضاء", ["➕", "✉️", "👥", "🛡️ فحص الأمان", "📰"]], ["fund", "💚", "الصندوق", ["🤲", "💚", "🌱"]], ["tree", "🌳", "الشجرة", []]];
@@ -5314,6 +5332,7 @@
         ${fundCardHtml()}
         ${supportCardHtml()}
         <div class="card"><h2>📥 طلبات بانتظار موافقتك (${requests.length})</h2>${reqHtml}</div>
+        ${checkCardHtml()}
         ${reviewCardHtml()}
         <div class="card">
           <h2>🔍 فحص ودمج التكرارات</h2>
@@ -5371,9 +5390,9 @@
             <button class="btn btn-soft" onclick="document.getElementById('importFile').click()">استعادة نسخة</button>
           </div>
           <input type="file" id="importFile" hidden onchange="importJson(this)" />
-          <input type="file" id="gedFile" hidden onchange="importGedcom(this)" />
+          <input type="file" id="gedFile" multiple hidden onchange="importGedcom(this)" />
           <div class="row2" style="margin-bottom:8px;"><button class="btn btn-soft" id="btnGed" onclick="document.getElementById('gedFile').click()">📥 استيراد من TNG</button><button class="btn btn-soft" onclick="exportGedcom()">تصدير GEDCOM</button></div>
-          <p class="hint" style="margin-bottom:10px;">للاستيراد: من TNG صدّر الشجرة بصيغة GEDCOM (ملف ينتهي بـ ged)، ثم اختره هنا. يُقرأ الملف في هاتفك فقط.</p>
+          <p class="hint" style="margin-bottom:10px;">للاستيراد: اختر نسخة TNG الاحتياطية كما هي (ملف ZIP)، أو ملف GEDCOM. يُقرأ الملف داخل جهازك فقط، وترى معاينة قبل أي تغيير.</p>
           <div class="row2">
             <button class="btn btn-soft" onclick="printTree()">🖨️ طباعة / PDF</button>
             <button class="btn btn-danger" onclick="resetDemo()">البيانات التجريبية</button>
@@ -5850,7 +5869,7 @@
       const file = inp.files[0]; inp.value = "";
       if (!file || currentRole !== "admin") return;
       let raw = null;
-      const head = await file.slice(0, 200).text().catch(() => ""); if (/^\W{0,4}0\s+HEAD/.test(head) || /\.ged$/i.test(file.name)) return readGedcom(file);
+      const head = await file.slice(0, 200).text().catch(() => ""); if (/^\W{0,4}0\s+HEAD/.test(head) || /\.ged$/i.test(file.name)) return readGedcom(file); if (/^PK/.test(head) || isTngFile(file.name)) return pickTng([file]);
       try { raw = JSON.parse(await file.text()); } catch {}
       if (raw && raw.app === "juzoor-locked") {
         if (!canLock()) { alert("فتح النسخة المقفلة غير متاح بهذه الطريقة لفتح التطبيق. افتحه من رابط الويب."); return; }
@@ -5872,7 +5891,7 @@
     /* ===== استيراد GEDCOM (من TNG وغيره) =====
        يُقرأ الملف داخل الهاتف. من هو موجود في الشجرة نكمل نقصه ولا نكرره ولا نغيّر ما كُتب له */
     let gedPlan = null;
-    function importGedcom(inp) { const f = inp.files[0]; inp.value = ""; if (f && currentRole === "admin") return readGedcom(f); }
+    function importGedcom(inp) { const f = [...inp.files]; inp.value = ""; if (f.length && currentRole === "admin") return pickTng(f); }
     function gedDecode(buf) {
       const b = new Uint8Array(buf); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b); if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
       try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return new TextDecoder("windows-1256").decode(b); }
@@ -5898,9 +5917,9 @@
       }
       return { recs, top: root.kids };
     }
-    function gedPeople(text, surname) {
+    function gedPeople(text, surname, dead) {
       const { recs, top } = gedParse(text), kid = (n, t) => n.kids.find(x => x.tag === t), all = (n, t) => n.kids.filter(x => x.tag === t), val = (n, t) => { const x = n && kid(n, t); return x ? x.val.trim() : ""; }, ref = v => (v.match(/^@([^@]+)@/) || [])[1];
-      const out = {}, idOf = new Map(), st = { photos: 0, hidden: 0, noName: 0, noSex: 0 };
+      const out = {}, idOf = new Map(), st = { photos: 0, hidden: 0, noName: 0, noSex: 0, decd: 0, priv: 0, secret: 0 };
       for (const r of top) if (r.tag === "INDI" && r.id) {
         const nm = kid(r, "NAME"), raw = nm ? nm.val : "", sur = (val(nm, "SURN") || (raw.match(/\/([^\/]*)\//) || [])[1] || "").trim(), giv = (raw.replace(/\/[^\/]*\//, " ").replace(/\s+/g, " ").trim() || val(nm, "GIVN"));
         let name = [giv, surname ? sur : ""].filter(Boolean).join(" ") || sur; if (/^(living|private)\b/i.test(name)) st.hidden++; if (!name) { name = "(بلا اسم)"; st.noName++; }
@@ -5908,8 +5927,8 @@
         const birt = kid(r, "BIRT") || kid(r, "CHR") || kid(r, "BAPM"), deat = kid(r, "DEAT"), buri = kid(r, "BURI"), sex = val(r, "SEX").toUpperCase();
         const notes = all(r, "NOTE").map(x => { const k = ref(x.val); return k ? (recs.get(k) ? recs.get(k).val : "") : x.val; }).map(x => x.replace(/<[^>]+>/g, " ").trim()).filter(Boolean);
         const srcs = [...new Set(all(r, "SOUR").map(x => { const k = ref(x.val); return k ? (recs.get(k) ? val(recs.get(k), "TITL") : "") : x.val.trim(); }).filter(Boolean))].slice(0, 3);
-        st.photos += all(r, "OBJE").length; if (sex !== "M" && sex !== "F") st.noSex++;
-        out[id] = { id, name: name.slice(0, 120), gender: sex === "F" ? "F" : "M", known: sex === "M" || sex === "F", birth: birt ? gedDate(val(birt, "DATE")) : "", death: deat || buri ? gedDate(val(deat, "DATE")) || "متوفى" : "", place: (birt && val(birt, "PLAC")) || val(kid(r, "RESI"), "PLAC") || "", phone: val(r, "PHON") || val(kid(r, "RESI"), "PHON"), cemetery: val(buri, "PLAC"), graveNo: "", note: notes.join("\n").slice(0, 2000), photo: "", nick: val(nm, "NICK") || val(r, "NICK"), source: srcs.join("، ").slice(0, 200), sure: "", father: null, mother: null, spouses: [], children: [], stories: [] };
+        st.photos += all(r, "OBJE").length; const pv = all(r, "_PRIV").map(x => x.val.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean); if (pv.length) st.secret++; if (kid(r, "_DECD")) st.decd++; if (kid(r, "_HIDE")) st.priv++; if (sex !== "M" && sex !== "F") st.noSex++;
+        out[id] = { id, name: name.slice(0, 120), gender: sex === "F" ? "F" : "M", known: sex === "M" || sex === "F", birth: birt ? gedDate(val(birt, "DATE")) : "", death: deat || buri || (dead && kid(r, "_DECD")) ? gedDate(val(deat, "DATE")) || "متوفى" : "", place: (birt && val(birt, "PLAC")) || val(kid(r, "RESI"), "PLAC") || "", phone: val(r, "PHON") || val(kid(r, "RESI"), "PHON"), cemetery: val(buri, "PLAC"), graveNo: "", note: notes.join("\n").slice(0, 2000), photo: "", nick: val(nm, "NICK") || val(r, "NICK"), source: [srcs.join("، ").slice(0, 200), ...pv.map(x => `ملاحظة خاصة: ${x}`)].filter(Boolean).join(" | ").slice(0, 2000), sure: "", father: null, mother: null, spouses: [], children: [], stories: [] };
       }
       let fams = 0;
       for (const f of top) if (f.tag === "FAM") {
@@ -5942,18 +5961,125 @@
       }
       return map;
     }
+    /* ===== قراءة نسخة TNG الاحتياطية (ملف ZIP أو ملفات bak) =====
+       كل شيء داخل الجهاز. نحوّل الجداول إلى GEDCOM فتمر بنفس المعاينة والمطابقة. لا يُفتح ملف المستخدمين وكلمات المرور أبداً */
+    const TNG_COLS = {
+      people: "ID gedcom personID lnprefix lastname firstname birthdate birthdatetr sex birthplace deathdate deathdatetr deathplace",
+      families: "ID gedcom familyID husband wife marrdate marrdatetr marrplace marrtype divdate divdatetr divplace",
+      children: "ID gedcom familyID personID frel mrel sealdate sealdatetr sealplace haskids ordernum",
+      xnotes: "ID noteID gedcom note", notelinks: "ID persfamID gedcom xnoteID eventID ordernum secret",
+      events: "eventID gedcom persfamID eventtypeID eventdate eventdatetr eventplace age agency cause addressID parenttag info", eventtypes: "eventtypeID tag description display",
+      medialinks: "medialinkID gedcom linktype personID", sources: "", citations: "", trees: "gedcom treename"
+    }, tngName = n => (String(n).split(/[\\/]/).pop().match(/([a-z]+)\.bak$/i) || [])[1]?.toLowerCase(), isTngFile = n => Object.hasOwn(TNG_COLS, tngName(n) || "") && !/temp_events\.bak$/i.test(n);
+    async function zipList(file) {
+      const rd = async (a, b) => new DataView(await file.slice(a, b).arrayBuffer()), tail = Math.max(0, file.size - 66000), t = await rd(tail, file.size); let e = -1;
+      for (let i = t.byteLength - 22; i >= 0; i--) if (t.getUint32(i, true) === 0x06054b50) { e = i; break; }
+      if (e < 0) throw Error("zip"); const size = t.getUint32(e + 12, true), at = t.getUint32(e + 16, true); if (at === 0xffffffff) throw Error("zip");
+      const d = await rd(at, at + size), out = [];
+      for (let i = 0; i + 46 <= d.byteLength && d.getUint32(i, true) === 0x02014b50;) {
+        const n = d.getUint16(i + 28, true), day = d.getUint16(i + 14, true), off = d.getUint32(i + 42, true), len = d.getUint32(i + 20, true), how = d.getUint16(i + 10, true);
+        const name = new TextDecoder().decode(new Uint8Array(d.buffer, i + 46, n));
+        out.push({ name, full: d.getUint32(i + 24, true), date: `${1980 + (day >> 9)}-${String(day >> 5 & 15).padStart(2, "0")}-${String(day & 31).padStart(2, "0")}`, lock: Boolean(d.getUint16(i + 8, true) & 1), read: async () => {
+          const h = await rd(off, off + 30), a = off + 30 + h.getUint16(26, true) + h.getUint16(28, true), part = file.slice(a, a + len);
+          if (how === 0) return part.arrayBuffer(); if (how !== 8) throw Error("how"); return new Response(part.stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(); } });
+        i += 46 + n + d.getUint16(i + 30, true) + d.getUint16(i + 32, true);
+      }
+      return out;
+    }
+    // جدول مفصول بفواصل: يقبل "" و \" معاً، والأسطر داخل النص
+    function bakRows(t) {
+      t = t.replace(/^\uFEFF/, ""); const rows = [], E = { n: "\n", r: "", t: " ", 0: "", '"': '"', "'": "'", "\\": "\\" }; let row = [], f = "", q = false, i = 0; const end = () => { row.push(f === "NULL" || f === "\\N" ? "" : f); f = ""; }, line = () => { end(); if (row.length > 1 || row[0]) rows.push(row); row = []; };
+      for (; i < t.length; i++) {
+        const c = t[i];
+        if (q) { if (c === "\\" && t[i + 1] in E) { f += E[t[++i]]; } else if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else if (c !== "\r") f += c; }
+        else if (c === '"') q = true; else if (c === ",") end(); else if (c === "\n") line(); else if (c !== "\r") f += c;
+      }
+      if (f || row.length) line(); return rows;
+    }
+    // عربي حُفظ بترميز خاطئ في الموقع القديم (Ø§Ø­…) نعيده إلى أصله
+    function unMojibake(t) {
+      if ((t.match(/[\u00d8-\u00db][\u0080-\u00bf\u0152-\u2122]/g) || []).length < 2) return t;
+      const W = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ", M = new Map([...W].map((c, i) => [c, 128 + i]));
+      return t.replace(/[\u0080-\u00ff\u0152-\u2122]+/g, w => { const b = [...w].map(c => M.get(c) ?? c.charCodeAt(0)); if (b.some(x => x > 255)) return w; try { return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(b)); } catch { return w; } });
+    }
+    const unEnt = v => String(v || "").replace(/&#(x?)([0-9a-f]+);/gi, (m, x, n) => { const c = parseInt(n, x ? 16 : 10); return c > 31 && c < 0x110000 ? String.fromCodePoint(c) : " "; }).replace(/&(quot|amp|lt|gt|nbsp|apos);/g, (m, k) => ({ quot: '"', amp: "&", lt: "<", gt: ">", nbsp: " ", apos: "'" })[k]);
+    function bakTable(k, text) {
+      const rows = bakRows(unMojibake(text)), want = TNG_COLS[k].split(" "), low = (rows[0] || []).map(x => x.trim().toLowerCase()), head = ["gedcom", "personid", "familyid", "eventtypeid", "noteid", "xnoteid", "sourceid", "medialinkid"].filter(x => low.includes(x)).length && !/\d/.test(low.join("").replace(/sha1|md5/g, ""));
+      const names = head ? low : want.map(x => x.toLowerCase()); if (head) rows.shift(); if (!head && !TNG_COLS[k]) return { rows: [], head };
+      return { head, rows: rows.map(r => { const o = {}; names.forEach((n, i) => { if (n) o[n] = unEnt(r[i]).trim(); }); return o; }) };
+    }
+    async function readTng(list, label) {
+      const T = {}, need = list.filter(x => isTngFile(x.name)); let date = "", heads = true;
+      if (need.some(x => x.lock)) return alert("الملف المضغوط مقفل بكلمة مرور. فكّ ضغطه أولاً، ثم اختر ملفات bak.");
+      const has = k => need.find(x => tngName(x.name) === k); if (!has("people")) return alert("لم أجد جدول الأشخاص tng_people.bak. لم يتغير شيء.");
+      const miss = ["families", "children"].filter(k => !has(k)); if (miss.length) return alert(`ينقص: ${miss.map(k => `tng_${k}.bak`).join(" و ")}. من دونه لا نعرف الآباء والأبناء. لم يتغير شيء.`);
+      toast("جارٍ قراءة النسخة...");
+      try { for (const x of need) { const k = tngName(x.name); if (T[k] || x.full > 150e6) continue; const t = bakTable(k, gedDecode(await x.read())); T[k] = t.rows; if (["people", "families", "children"].includes(k)) heads = heads && t.head; if (k === "people") date = x.date || ""; } }
+      catch { return alert("تعذرت قراءة الملف. حدّث المتصفح، أو فكّ ضغط الملف واختر ملفات bak. لم يتغير شيء."); }
+      const idOk = v => /^[\w.-]{1,22}$/.test(v) && /\d/.test(v), P = T.people.filter(p => idOk(p.personid)), pid = new Set(P.map(p => p.gedcom + "|" + p.personid)), F = T.families.filter(f => idOk(f.familyid)), C = T.children, fid = new Set(F.map(f => f.gedcom + "|" + f.familyid));
+      const bad = !P.length || P.length < T.people.length * .95 || P.filter(p => /^[MFU]?$/i.test(p.sex)).length < P.length * .9 || F.length && F.filter(f => pid.has(f.gedcom + "|" + f.husband) || pid.has(f.gedcom + "|" + f.wife)).length < F.length * .7 || C.length && C.filter(c => pid.has(c.gedcom + "|" + c.personid) && fid.has(c.gedcom + "|" + c.familyid)).length < C.length * .7;
+      if (bad) return alert(`ترتيب الأعمدة في هذه النسخة غير معروف، فأوقفت القراءة كي لا تختلط البيانات. لم يتغير شيء.\n\nأرسل للمطوّر هذا السطر فقط، وليس فيه أسماء:\nP${T.people.length}/${P.length} F${T.families.length}/${F.length} C${C.length} H${heads ? 1 : 0}`);
+      const cnt = new Map(); P.forEach(p => cnt.set(p.gedcom, (cnt.get(p.gedcom) || 0) + 1));
+      tngData = { T, P, F, C, date, heads, name: label };
+      if (cnt.size < 2) return tngGo("");
+      const nm = g => (T.trees || []).find(t => t.gedcom === g)?.treename || g || "بلا اسم"; tngData.keys = [...cnt.keys()];
+      lockSheet("أي شجرة تريد؟", `<p class="hint">في نسختك أكثر من شجرة.</p>${tngData.keys.map((g, i) => `<button class="btn btn-soft btn-block" style="margin-bottom:8px;" onclick="tngGo(${i})">${esc(nm(g))} (${cnt.get(g)})</button>`).join("")}`);
+    }
+    let tngData = null;
+    function tngGo(i) {
+      if (!tngData || currentRole !== "admin") return; const D = tngData, g = i === "" ? null : D.keys[i], mine = r => g === null || r.gedcom === g; tngData = null;
+      gedPlan = { text: tngGedcom(D, mine), name: D.name, date: D.date, part: !D.heads }; gedPreview(true);
+    }
+    function tngGedcom({ T, P, F, C }, mine) {
+      const one = v => String(v || "").replace(/@/g, "@@").replace(/\s*\n\s*/g, " ").trim(), out = ["0 HEAD", "1 SOUR TNG", "1 CHAR UTF-8"], add = (l, t, v) => { const L = String(v || "").trim().split("\n"); out.push(`${l} ${t} ${L[0]}`.trim()); L.slice(1).forEach(x => out.push(`${l + 1} CONT ${x}`)); }, group = (rows, k) => { const m = new Map(); (rows || []).filter(mine).forEach(r => { if (!m.has(r[k])) m.set(r[k], []); m.get(r[k]).push(r); }); return m; };
+      const N = new Map((T.xnotes || []).map(n => [n.id, n])), NL = group(T.notelinks, "persfamid"), EV = group(T.events, "persfamid"), ET = new Map((T.eventtypes || []).map(e => [e.eventtypeid, e])), ML = group(T.medialinks, "personid"), CH = group(C, "familyid"), RL = group(C, "personid"), SR = new Map((T.sources || []).filter(mine).map(x => [x.sourceid, x])), CI = group(T.citations, "persfamid");
+      const label = e => { const t = ET.get(e.eventtypeid) || {}, d = (t.display || "").split("|"), i = d.findIndex(x => /arabic|عربي/i.test(x)); return (i >= 0 && d[i + 1]) || (d.length > 1 ? d[1] : d[0]) || t.description || t.tag || ""; };
+      const event = (t, d, p) => { if (d || p) { out.push("1 " + t); if (d) add(2, "DATE", one(d)); if (p) add(2, "PLAC", one(p)); } };
+      const extra = id => {
+        (NL.get(id) || []).forEach(l => { const n = N.get(l.xnoteid); if (n && n.note) add(1, l.secret === "1" ? "_PRIV" : "NOTE", n.note.replace(/<br\s*\/?>/gi, "\n").replace(/^@/, "@ ")); });
+        (EV.get(id) || []).filter(e => !e.parenttag).forEach(e => { const tag = (ET.get(e.eventtypeid)?.tag || "").toUpperCase(); if (tag === "PHON" && e.info) return add(1, "PHON", one(e.info)); const v = [e.info, gedDate(e.eventdate || ""), e.eventplace].filter(Boolean).join(" — "), l = label(e); if (v) add(1, "NOTE", l ? `${l}: ${v}` : v); });
+      };
+      for (const p of P.filter(mine)) {
+        out.push(`0 @${p.personid}@ INDI`); const sur = [p.lnprefix, p.lastname].filter(Boolean).join(" ").replace(/\//g, " "); add(1, "NAME", `${one(p.firstname).replace(/\//g, " ")} /${one(sur)}/`); if (p.nickname) add(2, "NICK", one(p.nickname)); add(1, "SEX", (p.sex || "U").toUpperCase());
+        event("BIRT", p.birthdate, p.birthplace); if (!p.birthdate && !p.birthplace) event("CHR", p.altbirthdate, p.altbirthplace);
+        const d = p.deathdate, y = /^Y$/i.test(d || ""); if (d || p.deathplace) { out.push("1 DEAT"); if (d && !y) add(2, "DATE", one(d)); if (p.deathplace) add(2, "PLAC", one(p.deathplace)); } event("BURI", p.burialdate, p.burialplace);
+        if (p.living === "0" && !d && !p.deathplace && !p.burialdate && !p.burialplace) out.push("1 _DECD"); if (p.private === "1") out.push("1 _HIDE");
+        const ti = [p.title, p.prefix, p.suffix].filter(Boolean).join(" "); if (ti) add(1, "NOTE", `اللقب: ${one(ti)}`); extra(p.personid);
+        (CI.get(p.personid) || []).forEach(c => { const x = SR.get(c.sourceid), v = [x && (x.title || x.shorttitle), c.page, c.description].filter(Boolean).join("، "); if (v) add(1, "SOUR", one(v).replace(/^@@/, "")); });
+        (RL.get(p.personid) || []).forEach(c => [["frel", "الأب"], ["mrel", "الأم"]].forEach(([k, w]) => { if (c[k] && !/^(natural|birth|biological|unknown)?$/i.test(c[k])) add(1, "_PRIV", `صلته ب${w} في TNG: ${one(({ adopted: "تبنٍّ", foster: "حضانة", step: "زوج أحد الوالدين", stepchild: "زوج أحد الوالدين" })[c[k].toLowerCase()] || c[k])}`); }));
+        (ML.get(p.personid) || []).filter(m => !m.linktype || m.linktype === "I").forEach(() => out.push("1 OBJE"));
+      }
+      for (const f of F.filter(mine)) {
+        out.push(`0 @${f.familyid}@ FAM`); if (f.husband) out.push(`1 HUSB @${f.husband}@`); if (f.wife) out.push(`1 WIFE @${f.wife}@`); event("MARR", f.marrdate, f.marrplace); event("DIV", f.divdate, f.divplace);
+        (CH.get(f.familyid) || []).sort((a, b) => (Number(a.ordernum) || 0) - (Number(b.ordernum) || 0)).forEach(c => out.push(`1 CHIL @${c.personid}@`));
+      }
+      return out.join("\n");
+    }
+    async function pickTng(files) {
+      const L = [...files], f = L[0]; if (!f) return;
+      if (/\.zip$/i.test(f.name) || (await f.slice(0, 2).text().catch(() => "")) === "PK") {
+        let z; try { z = await zipList(f); } catch { return alert("تعذر فتح الملف المضغوط. قد يكون ناقصاً أو تالفاً. لم يتغير شيء."); }
+        if (z.some(x => isTngFile(x.name))) return readTng(z, f.name);
+        const ged = z.find(x => /\.ged$/i.test(x.name)); if (ged && !ged.lock) try { return readGedcom(new File([await ged.read()], ged.name.split("/").pop())); } catch {}
+        return alert("لم أجد ملفات TNG (tng_people.bak) داخل الملف المضغوط. لم يتغير شيء.");
+      }
+      if (L.some(x => isTngFile(x.name))) return readTng(L.map(x => ({ name: x.name, full: x.size, read: () => x.arrayBuffer(), date: new Date(x.lastModified).toISOString().slice(0, 10) })), `${L.length} ملف من TNG`);
+      return readGedcom(f);
+    }
     async function readGedcom(file) {
       if (file.size > 60e6) return alert("الملف كبير جداً (أكثر من 60 ميغابايت).");
       let text = ""; try { text = gedDecode(await file.arrayBuffer()); } catch { return alert("تعذرت قراءة الملف."); }
-      if (!/(^|[\r\n])\s*0\s+@[^@]+@\s+INDI/.test(text)) return alert(/INSERT INTO|CREATE TABLE|tng_/i.test(text.slice(0, 20000)) || /\.(bak|sql|zip|gz)$/i.test(file.name) ? "هذه نسخة احتياطية لقاعدة بيانات TNG، وليست ملف GEDCOM.\n\nمن إدارة TNG افتح صفحة الاستيراد والتصدير، وصدّر الشجرة، ثم اختر الملف الذي ينتهي بـ ged." : "هذا ليس ملف GEDCOM. لم يتغير شيء.");
+      if (!/(^|[\r\n])\s*0\s+@[^@]+@\s+INDI/.test(text)) return alert(/INSERT INTO|CREATE TABLE/i.test(text.slice(0, 20000)) || /\.(bak|sql|gz)$/i.test(file.name) ? "هذا جزء من قاعدة بيانات TNG. اختر ملف ZIP كاملاً، أو كل ملفات bak معاً. لم يتغير شيء." : "هذا ليس ملف GEDCOM. لم يتغير شيء.");
       gedPlan = { text, name: file.name }; gedPreview(true);
     }
     function gedPreview(surname) {
-      const g = gedPeople(gedPlan.text, surname), L = Object.values(g.people), map = gedMatch(g.people), old = Object.keys(people).length; Object.assign(gedPlan, { g, map, surname });
+      const dead = Boolean(document.getElementById("gedDead")?.checked && gedPlan.g), g = gedPeople(gedPlan.text, surname, dead), L = Object.values(g.people), map = gedMatch(g.people), old = Object.keys(people).length; Object.assign(gedPlan, { g, map, surname });
       const row = (k, v) => `<div class="ans"><span>${k}</span><b>${v}</b></div>`, sample = L.filter(p => p.father && g.people[p.father]).slice(0, 3).map(p => `${esc(p.name)} ← ${esc(g.people[p.father].name)}`).join("<br/>") || L.slice(0, 3).map(p => esc(p.name)).join("<br/>");
-      lockSheet("استيراد شجرة", `<p class="hint" style="overflow-wrap:anywhere;">${esc(gedPlan.name)}</p>${row("الأفراد في الملف", L.length)}${row("العائلات", g.fams)}${row("لهم تاريخ ميلاد", L.filter(p => p.birth).length)}${old ? row("موجودون عندك من قبل", map.size) + row("سيُضافون", L.length - map.size) : ""}
+      lockSheet("استيراد شجرة", `<p class="hint" style="overflow-wrap:anywhere;">${esc(gedPlan.name)}</p>${gedPlan.date ? row("تاريخ النسخة", `<bdi dir="ltr">${esc(gedPlan.date)}</bdi>`) : ""}${row("الأفراد في الملف", L.length)}${row("العائلات", g.fams)}${row("لهم تاريخ ميلاد", L.filter(p => p.birth).length)}${old ? row("موجودون عندك من قبل", map.size) + row("سيُضافون", L.length - map.size) : ""}
         <div class="sup" style="margin:10px 0;"><b>مثال من الأسماء (الابن ← الأب):</b><br/>${sample}</div>
         ${g.hidden ? `<div class="warn">${g.hidden} من الأحياء أسماؤهم مخفية في الملف (Living). أعد التصدير من TNG وأنت داخل بحساب المدير، مع تضمين الأحياء.</div>` : ""}${g.div ? `<p class="hint">🔒 ${g.div} حالة طلاق أو انفصال في الملف. ستبقى لك وحدك، وتُظهرها للعائلة من «تعديل» إن أردت.</p>` : ""}${g.noSex ? `<p class="hint">${g.noSex} شخص نوعه غير محدد في الملف، وقد يحتاج تصحيحاً.</p>` : ""}${g.photos ? `<p class="hint">في الملف إشارة إلى ${g.photos} صورة. الصور نفسها ليست داخل الملف، وتُضاف لاحقاً.</p>` : ""}
+        ${gedPlan.part ? `<div class="warn">نسختك من إصدار قديم من TNG بلا أسماء أعمدة. قرأت الأسماء والتواريخ والصلات والملاحظات، ولم أقرأ المصادر والدفن واللقب.</div>` : ""}${g.secret ? `<p class="hint">🔒 ${g.secret} شخص له ملاحظة خاصة في TNG. وضعتها في «المصدر»، ولا يراه غيرك.</p>` : ""}${g.priv ? `<p class="hint">🔒 ${g.priv} شخص عليه علامة «خاص» في TNG. راجعهم قبل النشر.</p>` : ""}
+        ${g.decd ? `<label style="display:flex;gap:10px;align-items:center;margin:10px 0;"><input type="checkbox" id="gedDead" ${dead ? "checked" : ""} onchange="gedPreview(document.getElementById('gedSur').checked)" style="width:22px;height:22px;flex-shrink:0;" /> <span>${g.decd} شخص ليس عليهم علامة «حي» في TNG ولا تاريخ وفاة لهم. ضع ✓ إن كانوا متوفين فعلاً</span></label>` : ""}
         <label style="display:flex;gap:10px;align-items:center;margin:10px 0;"><input type="checkbox" id="gedSur" ${surname ? "checked" : ""} onchange="gedPreview(this.checked)" style="width:22px;height:22px;" /> اكتب اسم العائلة بعد الاسم</label>
         ${cloudOn ? `<label style="display:flex;gap:10px;align-items:center;margin:10px 0;"><input type="checkbox" id="gedHid" checked style="width:22px;height:22px;flex-shrink:0;" /> <span>🔒 الأفراد الجدد يبقون لي وحدي حتى أراجعهم وأنشرهم</span></label>${old && map.size ? `<p class="hint">من هم في شجرتك الآن (${map.size}) تكتمل بياناتهم الناقصة، وتظهر للعائلة مباشرة.</p>` : ""}` : ""}<button class="btn btn-block" id="gedGo" onclick="gedApply(false)">${old ? "إضافة إلى شجرتي" : "استيراد الشجرة"}</button>${old ? `<button class="btn btn-danger btn-block" style="margin-top:8px;" onclick="gedApply(true)">حذف الموجود (${old}) والبدء من الملف</button>` : ""}<p class="hint" style="margin-top:8px;">إن بدت الأسماء رموزاً غير مفهومة، فأغلق النافذة ولا تستورد.</p>`);
     }
@@ -5977,7 +6103,7 @@
       const size = {}, count = (id, d = 0) => size[id] ?? (d > 200 ? 0 : (size[id] = 0, size[id] = 1 + (people[id].children || []).reduce((a, c) => a + (people[c] ? count(c, d + 1) : 0), 0)));
       if (replace || !before[focusId]) focusId = Object.keys(people).reduce((a, b) => count(b) > count(a) ? b : a); rootId = null; collapsed.clear();
       recordAudit("استيراد GEDCOM", name, before); const saved = saveAll(); gedPlan = null; closeModal("lockModal"); renderAll();
-      alert(`تم الاستيراد.\n\nأُضيف: ${added}\nأُكمل نقصهم: ${filled}\nالمجموع الآن: ${Object.keys(people).length}${cut.length ? `\n\nأُصلحت روابط متعارضة، راجعها:\n${cut.slice(0, 10).join("\n")}` : ""}${hidNew ? "\n\n🔒 الأفراد الجدد عندك وحدك. راجعهم ثم انشرهم من الإدارة ← حماية الشجرة." : ""}${cloudOn ? "\n\nأبقِ التطبيق مفتوحاً حتى تظهر كلمة «محفوظ ✓» أعلى الشاشة." : ""}${saved ? "" : "\n\nتنبيه: ذاكرة المتصفح ممتلئة على هذا الهاتف."}`);
+      alert(`تم الاستيراد.\n\nأُضيف: ${added}\nأُكمل نقصهم: ${filled}\nالمجموع الآن: ${Object.keys(people).length}${cut.length ? `\n\nأُصلحت روابط متعارضة، راجعها:\n${cut.slice(0, 10).join("\n")}` : ""}${hidNew ? "\n\n🔒 الأفراد الجدد عندك وحدك. راجعهم في الإدارة ← 🌳 الشجرة ← 🧐 مراجعة الشجرة، ثم انشرهم من «حماية الشجرة»." : ""}${cloudOn ? "\n\nأبقِ التطبيق مفتوحاً حتى تظهر كلمة «محفوظ ✓» أعلى الشاشة." : ""}${saved ? "" : "\n\nتنبيه: ذاكرة المتصفح ممتلئة على هذا الهاتف."}`);
     }
 
     function applyBackup(raw, fileName) {
