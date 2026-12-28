@@ -385,6 +385,9 @@
       background: #fffbeb; border: 1px solid #fde68a; border-radius: 16px;
       padding: 13px; margin-bottom: 10px;
     }
+    .rq { color: var(--text) !important; } .rq-t { font-size: 17px; font-weight: 800; color: #451a03; line-height: 1.6; } .rq-h { font-size: 12.5px; font-weight: 800; color: #92400e; margin: 12px 0 5px; } .rq .rq-l { font-size: 14px; line-height: 1.8; margin: 0 0 4px; color: #1e293b; } .rq-l a { color: #0f3d3e; font-weight: 800; display: inline-block; min-height: 34px; line-height: 34px; text-decoration: none; }
+    .rq-p { width: 100%; display: flex; align-items: center; gap: 10px; text-align: start; background: #fff; color: #0f172a; border: 1px solid #fde68a; border-radius: 14px; padding: 9px 10px; font: inherit; cursor: pointer; } .rq-p > span:nth-child(2) { flex: 1; min-width: 0; } .rq-p b { display: block; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; } .rq-p small { color: #64748b; font-size: 12.5px; } .rq-p i { font-style: normal; font-size: 12.5px; font-weight: 700; color: #0f3d3e; white-space: nowrap; }
+    .rq-ch { background: #fff; color: #0f172a; border-radius: 14px; padding: 9px 11px; margin-bottom: 8px; } .rq-ch > b { font-size: 13px; color: #475569; } .rq-ch div { display: flex; gap: 10px; align-items: baseline; padding: 6px 9px; border-radius: 10px; margin-top: 5px; } .rq-ch span { font-size: 12px; font-weight: 700; flex: 0 0 38px; } .rq-ch span:empty { display: none; } .rq-ch em { font-style: normal; font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; min-width: 0; } .rq-old { background: #f1f5f9; color: #64748b; } .rq-new { background: #dcfce7; color: #14532d; } .rq-new em { font-weight: 800; } .rq-new.del { background: #fee2e2; color: #991b1b; } .rq-ch img { width: 84px; height: 84px; border-radius: 14px; object-fit: cover; display: block; }
     .req-card h3 { font-size: 13.5px; font-weight: 800; color: #92400e; margin-bottom: 4px; }
     .req-card p { font-size: 12.5px; color: #451a03; margin-bottom: 10px; }
 
@@ -2070,8 +2073,7 @@
     }
     function editorPanelHtml() {
       return `<div class="card"><h2>🌿 مشرف الفرع</h2><p>في فرعك ${editScope.size} فرد. إضافتك وتعديلك فيه يظهران للعائلة مباشرة، ويراها الأدمن. ما هو خارج فرعك يُرسل اقتراحاً. الحذف وقبول الأعضاء للأدمن وحده.</p></div>
-        <div class="card"><h2>📥 اقتراحات فرعك (${asks.length})</h2>${asks.map(r => `<div class="req-card"><h3>${r.patch ? "طلب تعديل بيانات" : "طلب إضافة فرد جديد"}</h3><p><strong>${esc(r.data.name || (people[r.editId] || {}).name)}</strong> — اقتراح من ${esc(r.from)}</p>${reqDiffHtml(r)}
-          <div class="row2"><button class="btn btn-success" onclick="decideAsk('${r.id}',true)">✓ موافقة ونشر</button><button class="btn btn-danger" onclick="decideAsk('${r.id}',false)">✕ رفض</button></div></div>`).join("") || `<p style="margin:0;">لا اقتراحات الآن.</p>`}</div>`;
+        <div class="card"><h2>📥 اقتراحات فرعك (${asks.length})</h2>${asks.map(r => reqCard(r, `decideAsk('${r.id}',true)`, `decideAsk('${r.id}',false)`)).join("") || `<p style="margin:0;">لا اقتراحات الآن.</p>`}</div>`;
     }
     // الأدمن: تعيين المشرف، ومراجعة ما عدّله
     async function cloudSetEditor(id, root) {
@@ -5522,7 +5524,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 88;
+    const APP_V = 89;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
@@ -5564,15 +5566,7 @@
         return;
       }
       const reqHtml = requests.length
-        ? requests.map((r, i) => `
-          <div class="req-card">
-            <h3>${r.type==='add'?'طلب إضافة فرد جديد':'طلب تعديل بيانات'}</h3>
-            <p><strong>${esc(r.data.name || (people[r.editId] || {}).name)}</strong> ${r.data.birth && !r.patch?'('+esc(r.data.birth)+')':''} ${r.link && people[r.link.childId] ? `(${r.link.role === "father" ? "والد" : "والدة"} ${esc(people[r.link.childId].name)}) ` : ""}— ${r.by ? `اقتراح من ${esc(r.from)}` : "مرسل من مشرف الفرع"}</p>${reqDiffHtml(r)}
-            <div class="row2">
-              <button class="btn btn-success" onclick="approveReq(${i})">✓ موافقة ونشر</button>
-              <button class="btn btn-danger" onclick="rejectReq(${i})">✕ رفض</button>
-            </div>
-          </div>`).join("")
+        ? requests.map((r, i) => reqCard(r, `approveReq(${i})`, `rejectReq(${i})`, `editReq(${i})`)).join("")
         : `<p style="margin:0;">لا توجد طلبات بانتظار موافقتك حالياً.</p>`;
 
       const st = calcFamilyStats();
@@ -5710,7 +5704,7 @@
       cloudSoon(); saveAll(); renderAll(); toast(msg); return id;
     }
     function approveReq(i) { const r = requests[i]; if (applyRequest(r)) { ptsForRequest(r); dropAsk(r.id); } }
-    function rejectReq(i) { dropAsk(requests[i].id); requests.splice(i, 1); saveAll(); renderAll(); toast("تم رفض الطلب"); }
+    function rejectReq(i) { if (!requests[i] || !confirm(`رفض هذا الطلب؟\n\n${requests[i].data.name || (people[requests[i].editId] || {}).name || ""}`)) return; dropAsk(requests[i].id); requests.splice(i, 1); saveAll(); renderAll(); toast("تم رفض الطلب"); }
 
     /* ===== النماذج ===== */
     function fillOpt(elId, ex, val = "") {
@@ -5968,7 +5962,7 @@
     const reqNorm = v => JSON.stringify(Array.isArray(v) ? (v.length ? [...v].sort() : "") : v && typeof v === "object" ? (Object.keys(v).length ? Object.keys(v).sort().map(k => [k, v[k].s || "", v[k].a || "", v[k].b || ""]) : "") : v || ""), reqSame = (a, b) => reqNorm(a) === reqNorm(b);
     function sendRequest(editId, data, link) {
       const old = editId && people[editId], d = old ? Object.fromEntries(Object.entries(data).filter(([k, v]) => !reqSame(v, old[k]))) : data;
-      const x = { id: newId("Q"), type: old ? "edit" : "add", editId: old ? editId : null, data: d, link, name: data.name, ph: formPhoto || (formPhoto === null && old && old.photo ? "" : undefined) };
+      const x = { id: newId("Q"), type: old ? "edit" : "add", editId: old ? editId : null, data: d, link, name: data.name || (old && old.name) || "", at: Date.now(), ph: formPhoto || (formPhoto === null && old && old.photo ? "" : undefined) };
       if (old && !Object.keys(d).length && x.ph === undefined) return toast("لم تغيّر شيئاً");
       if (!memberSend([{ t: "req", x }])) return;
       const target = x.editId || [data.father, data.mother, link && link.childId, ...(data.spouses || [])].find(y => y && people[y]);
@@ -5989,9 +5983,42 @@
       if (typeof x.ph === "string") { if (x.ph === "") { if (edit) d.photo = ""; } else if (x.ph.length < 250000 && PH_RE.test(x.ph)) { d.photo = newId("P"); if (soft) photoCache[d.photo] = x.ph; else storePhoto(d.photo, x.ph); } }
       if (!Object.keys(d).length) return;
       const l = x.link, link = !edit && l && okId(l.childId) && people[l.childId] && ["father", "mother"].includes(l.role) ? { childId: l.childId, role: l.role } : null;
-      return { id: x.id, by, from, type: edit ? "edit" : "add", editId: edit ? x.editId : null, data: d, link, patch: edit, ...(soft ? { ph: x.ph } : {}) };
+      return { id: x.id, by, from, type: edit ? "edit" : "add", editId: edit ? x.editId : null, data: d, link, patch: edit, ...(Number(x.at) > 1.7e12 && Number(x.at) < Date.now() + 864e5 ? { at: Number(x.at) } : {}), ...(soft ? { ph: x.ph } : {}) };
     }
-    // ما الذي سيتغير بالضبط، ليقرر الأدمن وهو يرى القديم والجديد
+    // بطاقة الطلب: من المقصود؟ ماذا يتغير؟ ومن أرسله وما صلته به؟
+    const reqShow = (k, v) => k === "gender" ? (v === "F" ? "أنثى" : "ذكر") : k === "father" || k === "mother" ? (people[v] ? getLineageString(v) : "") : k === "spouses" ? (v || []).map(y => people[y] && people[y].name).filter(Boolean).join("، ") : k === "wed" ? Object.entries(v || {}).filter(([y]) => people[y]).map(([y, w]) => `${people[y].name}: ${WED[w.s]}${w.a || w.b ? ` (${[w.a, w.b].filter(Boolean).join("–")})` : ""}`).join("، ") : k === "sure" ? (v ? (v === "check" ? "يحتاج تحققاً" : v === "sure" ? "مؤكد" : v) : "") : v || "";
+    function relOf(a, b) { // ماذا يقرب b لصاحب الطلب a
+      if (!people[a] || !people[b]) return ""; if (a === b) return people[a].gender === "F" ? "هي صاحبة الطلب نفسها" : "هو صاحب الطلب نفسه"; const n = people[a].name.split(/\s+/)[0], anc = ancestorPaths(a), pron = people[b].gender === "F" ? "هي" : "هو";
+      if ((people[a].spouses || []).includes(b)) return `${pron} ${mateWord(a, b)} ${n}`; const x = bloodRelation(a, b, anc) || marriageRelation(a, b, anc); return x ? `${pron} ${x.say(n)}` : "";
+    }
+    const reqKeys = r => { const old = r.editId && people[r.editId]; return Object.keys(REQ_FIELDS).filter(k => k in r.data && (old ? r.patch || !reqSame(r.data[k], old[k]) : reqShow(k, r.data[k]) && k !== "name")); };
+    function reqCard(r, okJs, noJs, editJs) {
+      const old = r.editId && people[r.editId], K = reqKeys(r), ph = "photo" in r.data && (!old || r.data.photo !== old.photo), names = [...K.map(k => REQ_FIELDS[k]), ...(ph ? ["الصورة"] : [])];
+      const bad = new Set(old ? [r.editId, ...namelessIds()] : []), nameless = old && namelessIds().includes(r.editId), who = old ? (nameless && namelessOf(r.editId, bad)) || getLineageString(r.editId) : "";
+      const u = r.by && r.by !== 1 && cloudOn && !cloudMember ? cloudAdmin.members.find(m => m.user_id === r.by) : null, info = (u && u.info) || {}, rel = old && info.person ? relOf(info.person, r.editId) : "", link = r.link && people[r.link.childId];
+      const dup = !old ? findDuplicate({ father: null, mother: null, birth: "", ...r.data }) : K.includes("name") ? findDuplicate({ ...old, name: r.data.name }, r.editId) : null;
+      const box = (t, a, b) => `<div class="rq-ch"><b>${t}</b>${old ? `<div class="rq-old"><span>الآن</span><em>${a || "فارغ"}</em></div>` : ""}<div class="rq-new ${b ? "" : "del"}"><span>${old ? "يصبح" : ""}</span><em>${b || "يُحذف"}</em></div></div>`;
+      const pic = id => `<img src="${photoCache[id] || ""}" alt="الصورة المقترحة" />`;
+      return `<div class="req-card rq"><h3>${old ? "✏️ طلب تعديل بيانات" : "➕ طلب إضافة فرد جديد"}</h3>
+        <div class="rq-t">${old ? `تغيير: ${esc(names.join("، "))}` : esc(r.data.name)}</div>
+        ${old ? `<div class="rq-h">لمن هذا التعديل؟</div><button type="button" class="rq-p" onclick="reqOpen('${r.editId}')"><span class="mini-av ${old.gender === "F" ? "female" : ""}">${avInner(old)}</span><span><b>${esc(who)}</b><small>${[nameless ? (old.gender === "F" ? "اسمها ناقص" : "اسمه ناقص") : old.nick ? esc(old.nick) : "", shownBirth(old) ? `ميلاد ${esc(shownBirth(old))}` : "", esc(old.place || "")].filter(Boolean).join(" • ") || (old.gender === "F" ? "أنثى" : "ذكر")}</small></span><i>عرض ‹</i></button>`
+          : link ? `<div class="rq-h">مكانه في الشجرة</div><p class="rq-l">${r.link.role === "father" ? "والد" : "والدة"} ${esc(getLineageString(r.link.childId))}</p>` : ""}
+        <div class="rq-h">${old ? "ماذا يتغير؟" : "بياناته"}</div>${K.map(k => box(REQ_FIELDS[k], old ? esc(reqShow(k, old[k])) : "", esc(reqShow(k, r.data[k])))).join("")}${ph ? box("الصورة", old && old.photo ? pic(old.photo) : "", r.data.photo ? pic(r.data.photo) : "") : ""}${!K.length && !ph ? `<p class="rq-l">الاسم فقط.</p>` : ""}
+        ${dup ? `<div class="warn">⚠️ في الشجرة شخص بالاسم نفسه: ${esc(personLabel(dup))}</div>` : ""}
+        <div class="rq-h">من أرسله؟</div><p class="rq-l"><b>${r.by ? esc(r.from) : "مشرف الفرع"}</b>${r.at ? ` · ${new Date(r.at).toLocaleDateString(DLOC, { day: "numeric", month: "long" })}` : ""}${rel ? `<br/>${esc(old.gender === "F" ? "صلته بها" : "صلته به")}: ${esc(rel)}` : ""}${info.phone ? `<br/><a href="tel:${esc(info.phone)}">📞 اتصل للتأكد</a>` : ""}</p>
+        <button class="btn btn-success btn-block" onclick="${okJs}">✓ موافقة ونشر</button><div class="row2" style="margin-top:8px;">${editJs ? `<button class="btn btn-soft" onclick="${editJs}">✏️ عدّل ثم وافق</button>` : ""}<button class="btn btn-danger" onclick="${noJs}">✕ رفض</button></div></div>`;
+    }
+    function reqOpen(id) { if (!people[id]) return; openPersonSheet(id); }
+    // تصحيح خطأ إملائي في الطلب دون رفضه
+    const REQ_TEXT = ["name", "birth", "death", "place", "phone", "cemetery", "graveNo", "nick", "note", "source"];
+    function editReq(i) {
+      const r = requests[i]; if (!r) return; const K = REQ_TEXT.filter(k => k in r.data && (k === "name" || r.data[k] || r.patch)); if (!K.length) return toast("لا يوجد نص لتعديله. وافق أو ارفض.");
+      lockSheet("✏️ عدّل ثم وافق", `<form onsubmit="editReqOk(event,'${esc(String(r.id || ""))}',${i})">${K.map(k => `<div class="field"><label for="rq_${k}">${REQ_FIELDS[k]}</label>${k === "note" ? `<textarea id="rq_${k}" rows="3" maxlength="1000">${esc(r.data[k])}</textarea>` : `<input id="rq_${k}" maxlength="120" value="${esc(r.data[k])}" ${k === "name" ? "required" : ""} />`}</div>`).join("")}<button class="btn btn-success btn-block">✓ حفظ وموافقة ونشر</button></form>`);
+    }
+    function editReqOk(e, id, at) {
+      e.preventDefault(); const i = id ? requests.findIndex(x => x.id === id) : at, r = requests[i]; if (!r) { closeModal("lockModal"); return toast("هذا الطلب لم يعد موجوداً"); }
+      REQ_TEXT.forEach(k => { const x = document.getElementById("rq_" + k); if (x) r.data[k] = x.value.trim(); }); if (!r.data.name && "name" in r.data) return toast("اكتب الاسم"); closeModal("lockModal"); approveReq(i);
+    }
     function reqDiffHtml(r, oldData = null) {
       if (!r.by) return "";
       const show = (k, v) => k === "gender" ? (v === "F" ? "أنثى" : "ذكر") : k === "father" || k === "mother" ? (people[v] ? people[v].name : "") : k === "spouses" ? (v || []).map(y => people[y] && people[y].name).filter(Boolean).join("، ") : k === "wed" ? Object.entries(v || {}).filter(([y]) => people[y]).map(([y, w]) => `${people[y].name}: ${WED[w.s]}${w.a || w.b ? ` (${[w.a, w.b].filter(Boolean).join("–")})` : ""}`).join("، ") : k === "sure" ? (v ? (v === "check" ? "يحتاج تحققاً" : v === "sure" ? "مؤكد" : v) : "") : v || "";
