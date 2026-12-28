@@ -2487,10 +2487,14 @@
     const acctIdOf = async m => m.info.login ? acctOf(m.info.login) : loginOf(m.info.phone);
     const passFields = () => `<fieldset style="border:1px solid var(--border);border-radius:16px;padding:10px 12px;margin:0 0 12px;"><legend style="font-size:13.5px;font-weight:700;padding:0 6px;">كلمة المرور</legend>
         <label class="wed-hide" style="display:flex;gap:10px;align-items:center;min-height:42px;font-size:14px;"><input type="radio" name="uWay" value="pass" checked onchange="passWay()" /> أكتبها أنا</label>
-        <div id="uPassBox"><div style="display:flex;gap:8px;"><input id="uPass" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60" aria-label="كلمة المرور" style="flex:1;min-width:0;text-align:center;font-size:17px;letter-spacing:.5px;" /><button type="button" class="btn btn-soft" onclick="document.getElementById('uPass').value=easyPass()">اقترح</button></div>
+        <div id="uPassBox"><div style="display:flex;gap:8px;"><input id="uPass" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60" aria-label="كلمة المرور" style="flex:1;min-width:0;text-align:center;font-size:17px;letter-spacing:.5px;" /><button type="button" class="btn btn-soft" onclick="document.getElementById('uPass').value=easyPass()">اقترح</button></div><button type="button" class="btn btn-soft btn-block" id="uCopy" style="margin-top:8px;" onclick="copyPw(document.getElementById('uPass').value.trim(),this)">📋 نسخ كلمة المرور</button>
           <label class="wed-hide" style="display:flex;gap:10px;align-items:center;min-height:44px;font-size:14px;margin-top:6px;"><input type="checkbox" id="uTmp" checked /> يغيّرها عند أول دخول (أنصح به)</label></div>
         <label class="wed-hide" style="display:flex;gap:10px;align-items:center;min-height:42px;font-size:14px;"><input type="radio" name="uWay" value="link" onchange="passWay()" /> يختارها هو من رابط أرسله له</label></fieldset>`;
     const linkWay = () => document.querySelector("[name=uWay]:checked").value === "link";
+    function copyPw(v, b) {
+      if (!v) return toast("اكتب كلمة المرور أولاً"); const t = "📋 نسخ كلمة المرور", man = () => prompt("انسخ:", v);
+      if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => { b.textContent = "✓ نُسخت"; setTimeout(() => { b.textContent = t; }, 2500); }, man); else man();
+    }
     function passWay() { document.getElementById("uPassBox").hidden = linkWay(); }
     // تعيد {pw, tmp, link} أو null مع سبب الخطأ
     function readPass(err) {
@@ -2581,7 +2585,7 @@
         : `${fresh ? hello(m) : "كلمة مرورك الجديدة في «عائلتنا»:"}\n\nالرابط: ${base}\nالدخول: ${by.join("\nأو: ")}\nكلمة المرور: ${a.pw}${a.tmp ? "\n\nسيطلب منك التطبيق كلمة جديدة عند أول دخول." : ""}\nلا ترسلها لأحد.${fresh ? `\n\n${welcomeTips()}` : ""}`;
       const btn = (x, href, t, c) => `<a id="${x}" class="btn ${c} btn-block" style="text-decoration:none;margin-top:8px;" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${t}</a>`, row = (k, v) => `<div class="ans"><span>${k}</span><b dir="ltr" style="user-select:all;overflow-wrap:anywhere;">${esc(v)}</b></div>`;
       lockSheet(a.link ? (fresh ? "✅ الحساب جاهز" : "رابط جديد") : fresh ? "✅ الحساب جاهز" : "✅ تغيّرت كلمة المرور", `<p class="hint">${a.link ? `أرسل الرابط إلى «${esc(memberName(m))}» وحده. يفتحه، ويختار كلمة مروره، ويدخل.` : `أرسل هذه البيانات إلى «${esc(memberName(m))}» وحده.`}</p>
-        ${a.link ? "" : `<div style="margin:10px 0;">${ph ? row("الهاتف", ph) : ""}${mail ? row("الإيميل", mail) : ""}<div class="ans"><span>كلمة المرور</span><b class="code" id="acPw" dir="ltr" style="user-select:all;">${esc(a.pw)}</b></div></div>`}
+        ${a.link ? "" : `<div style="margin:10px 0;">${ph ? row("الهاتف", ph) : ""}${mail ? row("الإيميل", mail) : ""}<div class="ans"><span>كلمة المرور</span><b class="code" id="acPw" dir="ltr" style="user-select:all;">${esc(a.pw)}</b></div><button type="button" class="btn btn-block" id="acCopy" style="margin-top:10px;" onclick="copyPw(document.getElementById('acPw').textContent,this)">📋 نسخ كلمة المرور</button></div>`}
         <div class="warn" style="margin-top:10px;">${a.link ? `من يفتح الرابط أولاً يدخل بهذا الحساب، فتأكد من الرقم${ph ? `: <b dir="ltr">${esc(ph)}</b>` : ""}. ولن يظهر الرابط هنا مرة أخرى.` : "لن تظهر كلمة المرور هنا مرة أخرى. إن ضاعت فأعد تعيينها."}</div>
         ${wa ? btn("drWa", `https://wa.me/${wa}?text=${encodeURIComponent(directTxt)}`, "إرسال بواتساب", "") : ""}${mail ? btn("drMail", `mailto:${mail}?subject=${encodeURIComponent("حسابك في عائلتنا")}&body=${encodeURIComponent(directTxt.replace(/\n/g, "\r\n"))}`, "✉️ إرسال الإيميل", "btn-soft") : ""}
         <button class="btn btn-soft btn-block" id="drCopy" style="margin-top:8px;" onclick="directCopy()">نسخ الرسالة</button>`);
@@ -5882,7 +5886,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 101;
+    const APP_V = 102;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
