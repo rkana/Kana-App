@@ -784,7 +784,9 @@
     .biz { border: 1px solid var(--border); background: var(--surface-2); border-radius: 16px; padding: 13px; margin-bottom: 10px; font-size: 14px; line-height: 1.8; } .biz p { margin: 8px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; } .biz small { display: block; color: var(--muted); }
     .biz-h { display: flex; gap: 12px; align-items: center; } .biz-h > div { min-width: 0; } .biz-h b { font-size: 15.5px; overflow-wrap: anywhere; } .biz-h img, .biz-h i, .biz-pv { width: 56px; height: 56px; flex-shrink: 0; border-radius: 14px; background: #fff; border: 1px solid var(--border); display: grid; place-items: center; font-size: 26px; font-style: normal; object-fit: cover; overflow: hidden; } .biz-pv img { width: 100%; height: 100%; } .biz-o { font-weight: 700; margin-top: 4px; }
     #grpBar { position: absolute; top: 10px; inset-inline: 10px; z-index: 20; pointer-events: none; } #grpBar > * { pointer-events: auto; } #grpBar button { font: inherit; font-size: 13px; font-weight: 700; min-height: 40px; padding: 6px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: var(--shadow-md); cursor: pointer; }
-    #grpBar.on { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 10px; box-shadow: var(--shadow-md); pointer-events: auto; } #grpBar.on > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } #grpBar.on button { box-shadow: none; } #grpBar button.go { background: var(--primary); color: #fff; border-color: var(--primary); }
+    #grpBar.on { position: fixed; top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); inset-inline: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 7px; box-shadow: var(--shadow-md); pointer-events: auto; } #grpBar.on button { box-shadow: none; flex-shrink: 0; min-height: 38px; padding: 4px 11px; } #grpBar button.go { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .gr-h { display: flex; align-items: center; gap: 6px; } .gr-h b { flex: 1; min-width: 0; font-size: 13.5px; padding-inline-start: 5px; } .gr-a { display: flex; gap: 6px; margin-top: 6px; overflow-x: auto; }
+    body.grp-on #newsTicker, body.grp-on header, body.grp-on #subbar, body.grp-on #backupBar, body.grp-on #explainBar, body.grp-on .bottom-nav { display: none !important; } body.grp-on .map-fab { bottom: calc(112px + env(safe-area-inset-bottom)); }
     body.easy #grpBar { display: none; } .node-card.picked { stroke: #ea580c !important; stroke-width: 5 !important; fill: #ffedd5 !important; } .mv-new { width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px; }
     .rq-auto { font-weight: 700; color: var(--muted); }
     .adm-off { display: none !important; }
@@ -2300,8 +2302,12 @@
     let grpOn = false, grp = new Set(), mvIds = [];
     const grpMay = () => currentRole === "admin" && !cloudMember;
     function grpBar() {
-      const b = document.getElementById("grpBar"); if (!b) return; if (!grpMay()) { b.innerHTML = ""; grpOn = false; grp.clear(); return; } for (const x of [...grp]) if (!people[x]) grp.delete(x);
-      b.className = grpOn ? "on" : ""; b.innerHTML = !grpOn ? `<button type="button" id="grpStart" onclick="grpSet(true)">☑️ تحديد مجموعة</button>` : `<b>${grp.size ? `اخترت ${grp.size}` : "اضغط الأسماء لتحديدها"}</b><div>${grp.size ? `<button type="button" onclick="grpAdd('sib')">+ إخوتهم</button><button type="button" onclick="grpAdd('kids')">+ أولادهم</button><button type="button" class="go" id="grpGo" onclick="moveSheet([...grp])">👩 تغيير الأم أو الأب</button><button type="button" onclick="sqSel=new Set(grp);bulkEdit()">✏️ المكان واللقب</button>` : ""}<button type="button" id="grpEnd" onclick="grpSet(false)">✕ إنهاء</button></div>`;
+      const b = document.getElementById("grpBar"); if (!b) return; if (!grpMay()) { b.innerHTML = ""; grpOn = false; grp.clear(); grpFull(); return; } for (const x of [...grp]) if (!people[x]) grp.delete(x);
+      b.className = grpOn ? "on" : ""; grpFull(); const go = b.querySelector(".gr-a"), at = go ? go.scrollLeft : 0;
+      b.innerHTML = !grpOn ? `<button type="button" id="grpStart" onclick="grpSet(true)">☑️ تحديد مجموعة</button>` : `<div class="gr-h"><b>${grp.size ? `اخترت ${grp.size}` : "اضغط الأسماء لتحديدها"}</b>${grp.size ? `<button type="button" class="go" id="grpGo" onclick="moveSheet([...grp])">👩 تغيير الأم أو الأب</button>` : ""}<button type="button" id="grpEnd" aria-label="إنهاء التحديد" onclick="grpSet(false)">✕</button></div>${grp.size ? `<div class="gr-a"><button type="button" onclick="grpAdd('sib')">+ إخوتهم</button><button type="button" onclick="grpAdd('kids')">+ أولادهم</button><button type="button" onclick="sqSel=new Set(grp);bulkEdit()">✏️ المكان</button></div>` : ""}`; const n = b.querySelector(".gr-a"); if (n) n.scrollLeft = at;
+    }
+    function grpFull() {
+      const on = grpOn && grpMay(), c = document.body.classList; if (c.contains("grp-on") === on) return; const v = document.getElementById("treeSvg"), y = v.getBoundingClientRect().top; c.toggle("grp-on", on); const z = v.getBoundingClientRect().top; if (y !== z) { tf.y += y - z; applyTf(); }
     }
     function grpMark() { document.querySelectorAll("#viewport [data-id]").forEach(e => e.querySelector(".node-card")?.classList.toggle("picked", grp.has(e.dataset.id))); grpBar(); }
     function grpSet(on) { grpOn = on; grp.clear(); grpMark(); }
@@ -4704,6 +4710,7 @@
     }
 
     function switchTab(tab) {
+      if (grpOn && tab !== "main") { grpOn = false; grp.clear(); grpFull(); }
       activeTab = tab;
       document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
       document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
@@ -6549,7 +6556,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 113;
+    const APP_V = 114;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
