@@ -465,6 +465,7 @@
       font-size: 12.5px; font-weight: 700; z-index: 100; display: none; box-shadow: var(--shadow-md);
     }
     .toast.show { display: block; }
+    #undoBar { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 45; display: none; align-items: center; gap: 8px; background: #0f172a; color: #fff; border-radius: 16px; padding: 9px 14px; font-size: 14px; font-weight: 700; box-shadow: var(--shadow-md); max-width: 560px; margin: 0 auto; } #undoBar.show { display: flex; } #undoBar span { flex: 1; min-width: 0; overflow-wrap: anywhere; } #undoBar button { min-height: 44px; border: 0; border-radius: 12px; background: #fbbf24; color: #1c1917; font: inherit; font-size: 15px; font-weight: 800; padding: 0 16px; cursor: pointer; white-space: nowrap; } #undoBar .x { background: none; color: #cbd5e1; padding: 0 6px; }
     .picker-btn {
       width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
       background: var(--surface-2); color: var(--text); font-size: 13.5px; font-weight: 600;
@@ -1148,6 +1149,7 @@
   <div id="bioLock" role="dialog" aria-modal="true" aria-label="تسجيل الدخول"><div class="gate-in"><div class="gate-brand"><div class="brand-logo app-logo" aria-hidden="true"></div><h1>عائلتنا — شجرة العائلة</h1><p>تسجيل الدخول</p></div><div class="gate-card"><div class="gate-err" id="bioErr" role="alert"></div><button type="button" class="btn btn-block" id="bioGo" onclick="bioOpen(true)">👆 الدخول بالبصمة أو الوجه</button><button type="button" class="btn btn-soft btn-block" style="margin-top:10px;" id="bioPw" onclick="bioPassword()">الدخول برقم الهاتف وكلمة المرور</button></div></div></div>
 
   <div class="toast" id="toast"></div>
+  <div id="undoBar" role="status"></div>
 
   <script>
     /* ===== اللغات: الواجهة تُكتب بالعربية، وتُترجم في هاتف المستخدم وحده. الأسماء وما يكتبه الناس لا يتغير ===== */
@@ -2649,7 +2651,7 @@
     function autoSeen(id, at) { autoSave((loadJson(AUTO_KEY) || []).filter(x => !(x.id === id && x.at === at))); renderAdmin(); }
     function autoUndo(id, at) {
       const x = (loadJson(AUTO_KEY) || []).find(y => y.id === id && y.at === at), p = people[id]; if (!x || !p) return;
-      if (!x.k) { deletePerson(id); if (!people[id]) autoSeen(id, at); return; }
+      if (!x.k) { if (!confirm(`حذف "${people[id].name}"؟`)) return; deletePerson(id, true); if (!people[id]) autoSeen(id, at); return; }
       if (!confirm(`مسح ما أُضيف تلقائياً من بيانات «${p.name}»؟`)) return;
       const before = structuredClone(people); x.k.forEach(k => { p[k] = ""; }); recordAudit("تراجع عن إضافة تلقائية", p.name, before); cloudSoon(); saveAll(); renderAll(); autoSeen(id, at); toast("تم التراجع");
     }
@@ -2922,7 +2924,7 @@
     }
     function undoEdit(id) {
       const e = (cloudAdmin.edits || []).find(x => x.person === id), p = people[id]; if (!e || !p) return; const unlog = () => { fund.log = fund.log.filter(x => !(x.p === id && x.by === e.member && x.k === (e.old ? "edit" : "add") && x.date >= new Date(e.at).getTime() - 1000)); saveFund(); };
-      if (!e.old) { deletePerson(id); if (!people[id]) unlog(); if (!people[id]) cloudDo(() => rpc("ack_edits", { ids: [id] })); return; }
+      if (!e.old) { if (!people[id] || !confirm(`حذف "${people[id].name}"؟`)) return; deletePerson(id, true); if (!people[id]) unlog(); if (!people[id]) cloudDo(() => rpc("ack_edits", { ids: [id] })); return; }
       if (!confirm(`إعادة بيانات «${p.name}» إلى ما كانت عليه قبل تعديل المشرف؟`)) return;
       const before = structuredClone(people), d = { ...Object.fromEntries([...Object.keys(REQ_FIELDS), "photo"].map(k => [k, p[k]])) };
       e.keys.forEach(k => { d[k] = e.old[k] ?? (k === "spouses" ? [] : k === "father" || k === "mother" ? null : ""); });
@@ -6418,7 +6420,7 @@
         <div class="row2">
           <button class="btn btn-gold" onclick="closeModal('detailModal');addChildOf('${p.id}')">${currentRole==='admin'||inScope(p.id)?'+ إضافة ابن':'اقتراح ابن'}</button>
           <button class="btn btn-soft" onclick="closeModal('detailModal');openForm('${p.id}')">${currentRole==='admin'||inScope(p.id)?'تعديل':'طلب تعديل'}</button>
-        </div><div class="row2" style="margin-top:8px;"><button class="btn btn-soft" id="btnMate" onclick="closeModal('detailModal');addMateOf('${p.id}')">${p.gender === "F" ? (matesOf(p).length ? "➕ إضافة زوج آخر" : "➕ إضافة زوج") : matesOf(p).length ? "➕ إضافة زوجة أخرى" : "➕ إضافة زوجة"}</button>${isDeceased(p) || meId() === p.id ? "" : `<button class="btn btn-soft" id="btnLate" onclick="closeModal('detailModal');lateSheet('${p.id}')">${graveIco}تسجيل وفاة</button>`}</div>` : ""}
+        </div><div class="row2" style="margin-top:8px;"><button class="btn btn-soft" id="btnMate" onclick="closeModal('detailModal');addMateOf('${p.id}')">${p.gender === "F" ? (matesOf(p).length ? "➕ إضافة زوج آخر" : "➕ إضافة زوج") : matesOf(p).length ? "➕ إضافة زوجة أخرى" : "➕ إضافة زوجة"}</button>${isDeceased(p) || meId() === p.id ? "" : `<button class="btn btn-soft" id="btnLate" onclick="closeModal('detailModal');lateSheet('${p.id}')">${graveIco}تسجيل وفاة</button>`}</div>` : ""}${delBtn(p)}
       `;
       document.getElementById("detailModal").classList.add("open");
     }
@@ -7037,7 +7039,7 @@
 
     /* ===== لوحة الإدارة والصلاحيات ===== */
     // التحديث التلقائي كل دقيقة لا يغلق ما فتحه الأدمن
-    const APP_V = 127;
+    const APP_V = 128;
     // صفحات الإدارة: صفحة رئيسية فيها مربعات، ولكل موضوع صفحته. ما لا نعرفه يبقى في «الشجرة» فلا تختفي بطاقة
     let admSec = "";
     const ADM = [
@@ -7611,8 +7613,15 @@
       return id;
     }
 
-    function deletePerson(id) {
-      if (currentRole !== "admin" || !confirm(`حذف "${people[id].name}"؟`)) return;
+    // الحذف من أي بطاقة: يشرح ما سيحدث، ثم زر واحد
+    const delBtn = p => currentRole === "admin" && !cloudMember ? `<button class="btn btn-danger btn-block" id="btnDel" style="margin-top:12px;" onclick="delAsk('${p.id}')">🗑️ حذف من الشجرة</button>` : "";
+    function delAsk(id) {
+      const p = people[id]; if (!p || currentRole !== "admin") return; const k = (p.children || []).filter(x => people[x]).length, m = cloudOn && cs ? cloudAdmin.members.find(x => x.info && x.info.person === id) : null, N = [];
+      N.push(k ? `أولاده (${k}) يبقون في الشجرة، لكن دون هذا الوالد.` : "ليس له أولاد في الشجرة."); if (m) N.push(`له حساب باسم «${esc(memberName(m))}». الحساب يبقى، ويحتاج إلى ربط جديد.`); if (cloudOn && cs) N.push("تستطيع التراجع بعد الحذف مباشرة، أو إرجاعه لاحقاً من الأرشيف.");
+      lockSheet("🗑️ حذف من الشجرة", `<p style="font-size:18px;font-weight:800;margin:0 0 2px;" data-raw="1">${esc(getLineageString(id))}</p>${p.no ? `<p style="margin:0 0 10px;">${noTxt(p)}</p>` : ""}<ul style="margin:0 0 16px;padding-inline-start:20px;line-height:2;">${N.map(x => `<li>${x}</li>`).join("")}</ul><button class="btn btn-danger btn-block" id="delYes" onclick="deletePerson('${id}',true)">نعم، احذفه</button><button class="btn btn-soft btn-block" style="margin-top:8px;" onclick="closeModal('lockModal')">إلغاء</button>`);
+    }
+    function deletePerson(id, sure) {
+      if (currentRole !== "admin" || !people[id]) return; if (!sure) return delAsk(id);
       const before = structuredClone(people);
       Object.values(people).forEach(o => {
         if (o.father === id) o.father = null;
@@ -7620,10 +7629,17 @@
         o.children = (o.children || []).filter(c => c !== id);
         o.spouses = (o.spouses || []).filter(s => s !== id);
       });
-      const delName = people[id].name; arcAdd("p", delName, structuredClone(before[id]), "حُذف");
-      delete people[id]; focusId = Object.keys(people)[0]; if (rootId === id) rootId = null;
+      ["lockModal", "detailModal"].forEach(closeModal); const near = [people[id].father, people[id].mother, ...(people[id].spouses || []), ...(people[id].children || [])].find(x => x !== id && people[x]); const delName = people[id].name; arcAdd("p", delName, structuredClone(before[id]), "حُذف");
+      delete people[id]; focusId = near || Object.keys(people)[0]; if (rootId === id) rootId = null;
       recordAudit("حذف", delName, before);
-      saveAll(); renderAll(); toast("تم الحذف");
+      saveAll(); renderAll(); if (fund.adm && fund.adm.arch[0]) undoShow(fund.adm.arch[0].id, delName, id); else toast("تم الحذف");
+    }
+    // تراجع فوري بعد الحذف. وبعد اختفاء الشريط يبقى الشخص في الأرشيف
+    let undoT = 0;
+    function undoHide() { clearTimeout(undoT); document.getElementById("undoBar").classList.remove("show"); }
+    function undoShow(aid, name, id) {
+      const b = document.getElementById("undoBar"); b.innerHTML = `<span>🗑️ حُذف «<b data-raw="1">${esc(trunc(name, 24))}</b>»</span><button type="button" id="undoBtn">↩️ تراجع</button><button type="button" class="x" aria-label="إغلاق" onclick="undoHide()">✕</button>`;
+      document.getElementById("undoBtn").onclick = () => { undoHide(); arcBack(aid); if (people[id]) { focusId = id; displayMode === "tree" ? locateInTree(id) : renderAll(); } }; b.classList.add("show"); clearTimeout(undoT); undoT = setTimeout(undoHide, 20000);
     }
 
     /* ===== البحث ===== */
